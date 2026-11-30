@@ -237,6 +237,44 @@ def library_and_theme_checks(browser, url, c):
     c.ok(lib == 0 and back > 500 and again == 120 and top == 0,
          "each tab keeps its own scroll; tapping the current tab goes to the top %r" % ([lib, back, again, top],))
     pg.set_viewport_size({"width": 390, "height": 844})
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(900)
+    dots = pg.evaluate("""(() => {
+      const wk = wkNow(), d = currentDay(); S.log.weeks[wk] = S.log.weeks[wk] || {};
+      const ex = d.items.filter((x) => x.kind === 'ex');
+      const set = (it, n) => { const e = S.log.weeks[wk][it.key] = S.log.weeks[wk][it.key] || {}; e.n = it.name; for (let i = 0; i < n; i++) e[i] = { d: true, w: '50', r: '10' }; };
+      set(ex[0], 1); persist(); render();
+      const part = document.querySelector('.pill.on .pdot').className;
+      ex.forEach((it) => set(it, setsFor(it))); persist(); render();
+      const done = document.querySelector('.pill.on .pdot').className;
+      const shown = getComputedStyle(document.querySelector('.pill.on .pdot')).display;
+      ex.forEach((it) => delete S.log.weeks[wk][it.key]); persist(); render();
+      return [part, done, shown, document.querySelector('.pill.on .pdot').className];
+    })()""")
+    bars = pg.evaluate("""(() => {
+      const wk = wkNow(), d = currentDay(); S.log.weeks[wk] = S.log.weeks[wk] || {};
+      const it = d.items.filter((x) => x.kind === 'ex')[0];
+      const e = S.log.weeks[wk][it.key] = S.log.weeks[wk][it.key] || {}; e.n = it.name; e[0] = { d: true, w: '50', r: '10' };
+      persist(); S.openEx = null; render();
+      const bar = document.querySelector('.card .cprog');
+      const out = [getComputedStyle(bar).display, bar.firstElementChild.style.width];
+      delete S.log.weeks[wk][it.key]; persist();
+      S.tab = 'library'; render(); const pp = document.querySelector('.pprog');
+      out.push(pp ? getComputedStyle(pp).display : 'missing');
+      S.tab = 'train'; render(); return out;
+    })()""")
+    c.ok(bars[0] == "block" and bars[1] not in ("0%", "") and bars[2] == "block", "lift and program progress bars show %r" % (bars,))
+    bars = pg.evaluate("""(() => {
+      const wk = wkNow(), d = currentDay(), ex = d.items.filter((x) => x.kind === 'ex');
+      S.log.weeks[wk] = S.log.weeks[wk] || {}; const e = S.log.weeks[wk][ex[0].key] = { n: ex[0].name, 0: { d: true, w: '50', r: '10' } };
+      S.openEx = null; persist(); render();
+      const bar = document.querySelector('.card .cprog'), fill = bar && bar.querySelector('i');
+      const out = [bar ? getComputedStyle(bar).display : 'none', fill ? fill.style.width : ''];
+      delete S.log.weeks[wk][ex[0].key]; persist(); S.tab = 'library'; render();
+      const pp = document.querySelector('.pprog'); out.push(pp ? getComputedStyle(pp).display : 'none'); S.tab = 'train'; render();
+      return out;
+    })()""")
+    c.ok(bars[0] == "block" and bars[1] not in ("", "0%") and bars[2] == "block", "lift and program progress bars show %r" % (bars,))
+    c.ok(dots == ["pdot part", "pdot done", "block", "pdot"], "week strip dot: ring when started, filled when done, empty otherwise %r" % (dots,))
     pg.evaluate("pagerOpen(); pagerMove(1.5)")
     c.ok(pg.evaluate("document.querySelectorAll('.pager .pane').length === 3 && document.getElementById('app').classList.contains('paging')"),
          "dock drag shows all three pages side by side")

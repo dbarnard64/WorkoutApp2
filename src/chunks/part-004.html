@@ -435,6 +435,32 @@ html.fx[data-pal="p_glass"] .tile,html.fx[data-pal="p_glass"] .bkline{background
   box-shadow:inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 1px rgba(255,255,255,.12), 0 12px 32px -14px rgba(0,0,0,.55)!important;border-color:transparent!important}
 /* text sitting straight on the wallpaper gets a soft shadow so it reads over bright waves */
 html.fx[data-pal="p_glass"] #app{text-shadow:0 1px 3px rgba(0,0,0,.35)}
+/* the completed-day dot under each day in the week strip: filled when done, a ring when part-done */
+.pdot{display:block!important;width:6px;height:6px;margin:3px auto 0;border-radius:50%;background:transparent!important;box-shadow:none;--tx:var(--brass)}
+html.fx .pdot{--tx:var(--pop)}
+.pdot.done{background:var(--tx)!important}
+.pdot.part{box-shadow:inset 0 0 0 1.5px var(--tx)}
+.pill.on .pdot.done{background:currentColor!important}
+.pill.on .pdot.part{box-shadow:inset 0 0 0 1.5px currentColor}
+/* progress bars, hidden since the redesign and back in the new style:
+   a thin bar along the bottom of each collapsed lift, and the program's bar on the Programs tab */
+.card{--tx:var(--brass)} html.fx .card{--tx:var(--pop)}
+.cprog{display:block!important;position:absolute;left:14px;right:14px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:color-mix(in srgb, var(--chalk) 8%, transparent)}
+.cprog i{display:block;height:100%;border-radius:3px;background:var(--tx)}
+.card.done .cprog i{background:var(--done)}
+.card:has(.detail) .cprog{display:none!important}
+.pprog{display:block!important;height:5px;border-radius:5px;margin-top:12px;background:color-mix(in srgb, var(--chalk) 10%, transparent)}
+.pprog i{display:block;height:100%;border-radius:5px;background:var(--brass)}
+html.fx .pprog i{background:var(--pop)}
+/* lift and program progress bars (hidden since the Ember redesign) */
+.card{--tx:var(--brass)} html.fx .card{--tx:var(--pop)}
+.cprog{display:block!important;position:absolute;left:14px;right:14px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:color-mix(in srgb, var(--chalk) 8%, transparent)}
+.cprog i{display:block;height:100%;border-radius:3px;background:var(--tx)}
+.card.done .cprog i{background:var(--done)}
+.card:has(.detail) .cprog{display:none!important}
+.pprog{display:block!important;height:5px;border-radius:5px;margin-top:12px;background:color-mix(in srgb, var(--chalk) 10%, transparent)}
+.pprog i{display:block;height:100%;border-radius:5px;background:var(--brass)}
+html.fx .pprog i{background:var(--pop)}
 </style>
 </head>
 <body>

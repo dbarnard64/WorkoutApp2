@@ -67,7 +67,8 @@ function vStrip(dp) {
     return (num == null
       ? '<span class="pnum">' + esc(label) + "</span>"
       : '<span class="pwd">' + esc(label) + '</span><span class="pnum tnum">' + num + "</span>") +
-      '<span class="pcnt tnum">' + (pr.total ? pr.done + "/" + pr.total : hasLifts ? "0/0" : "rest") + "</span>";
+      '<span class="pcnt tnum">' + (pr.total ? pr.done + "/" + pr.total : hasLifts ? "0/0" : "rest") + "</span>" +
+      '<span class="pdot' + dotCls(pr, sid) + '"></span>'; /* filled when the day is done, a ring when it is started */
   };
   return (
     '<div class="wkbar"><div class="wrap">' + wkNavHtml() + "</div></div>" +
