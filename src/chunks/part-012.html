@@ -460,11 +460,27 @@ document.addEventListener("click", (ev) => {
       S.sheet = null;
       break;
     }
+    case "day-clear": {
+      const cdy = currentDay();
+      const cdi = currentDayIndex();
+      clearForOwn(cdy, cdi);
+      if (S.openEx) S.openEx = null;
+      persist();
+      break;
+    }
     case "dayswap-off":
-      if (confirm("Bring the program day back? Sets you already logged are kept as added exercises.")) {
+      const swo = daySwap(currentDay()) || {};
+      const wko0 = S.log.weeks[wkNow()] || {};
+      /* undoing a clear only needs a question if lifts you built would go */
+      const ask = !swo.own || dayExtras(currentDayIndex()).some(function (it) { return wko0[it.key] && wko0[it.key].ds; });
+      if (!ask || confirm(swo.own
+          ? "Undo the clear and bring the program day back? Lifts you added that have logged sets stay; empty ones are removed."
+          : "Bring the program day back? Sets you already logged are kept as added exercises.")) {
         const wko = wkNow();
         const wo2 = S.log.weeks[wko] || {};
+        const was = wo2[daySwapKey(currentDay().id)];
         delete wo2[daySwapKey(currentDay().id)];
+        if (was && was.own) unstashDay(wo2, currentDayIndex(), was.stash);
         /* the stand-in's own exercises leave with it, unless sets were logged
            on them: logged work is never thrown away */
         dayExtras(currentDayIndex()).forEach(function (it) {
@@ -490,6 +506,8 @@ document.addEventListener("click", (ev) => {
       while (S.log.weeks[wk][pid + ":d" + sh.di + "a" + n]) n++;
       const sets = Math.min(20, Math.max(1, parseInt(sh.sets, 10) || 3));
       S.log.weeks[wk][pid + ":d" + sh.di + "a" + n] = { n: nm, sets: sets, reps: (sh.reps || "").trim() };
+      const ownd = daySwap(currentDay());
+      if (ownd && ownd.own) S.log.weeks[wk][pid + ":d" + sh.di + "a" + n].ds = 1;
       persist();
       S.sheet = null;
       break;

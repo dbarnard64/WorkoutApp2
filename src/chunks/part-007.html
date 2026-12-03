@@ -421,6 +421,9 @@ function vTrain(dp) {
 
   const isTodayView = dd.toDateString() === new Date().toDateString();
   const restView = !!day.rest && !swapDay && !single;
+  /* a cleared day reads like a rest day until you add your own lifts */
+  const freshView = !!(swapDay && swapDay.own) && !single;
+  const freshEmpty = freshView && !liftProgress(day).total;
   let body;
   if (S.reorder) {
     body =
@@ -447,7 +450,9 @@ function vTrain(dp) {
       '<button class="btn-primary" data-act="reorder-off">Done</button></div>';
   } else {
     const swapd = swapDay;
-    body = swapd
+    body = swapd && swapd.own
+      ? ""
+      : swapd
       ? '<div class="warn" style="margin-bottom:12px">' +
         esc(swapd.t || "Stand-in workout") +
         (day.rest
@@ -492,6 +497,9 @@ function vTrain(dp) {
     if (!swapd && (day.rest || day.items.some((x) => x.kind === "ex")))
       body +=
         '<button class="dash" style="margin-top:8px" data-act="dayswap-open">&#8646; Swap this whole day</button>';
+    if (!swapd && !single && (day.items.some((x) => x.kind === "ex") || extras.length))
+      body +=
+        '<button class="dash" style="margin-top:8px" data-act="day-clear">&#10022; Start a fresh day</button>';
     if ((swapd ? extras.length : day.items.some((x) => x.kind === "ex")) || extras.length)
       body +=
         '<button class="finish' + (session ? " logged" : "") + '" data-act="finish">' +
@@ -517,16 +525,26 @@ function vTrain(dp) {
       ? ""
       : restView
         ? '<h1 class="resth1">Rest</h1>'
+        : freshView
+        ? '<h1' + (freshEmpty ? ' class="resth1"' : "") + ">Fresh day</h1>"
         : "<h1>" + esc((day.rest && swapDay && swapDay.t) || day.title || day.name) + "</h1>") +
     (single
       ? ""
       : restView
         ? '<div class="dhsub">Nothing programmed today.</div>'
+        : freshEmpty
+        ? '<div class="dhsub">A blank slate. Add your own lifts below.</div>'
         : '<div class="dhsub tnum">' + plu(liftProgress(day).total, "lift") + " \u00b7 " + plu(pr.total, "set") +
           (finisherName(day) ? " \u00b7 " + esc(finisherName(day).toLowerCase()) + " finisher" : "") + "</div>") +
-    "</div>" + '<div class="dhside">' + (restView ? "" : dayRing(liftProgress(day))) +
+    "</div>" + '<div class="dhside">' + (restView || freshEmpty ? "" : dayRing(liftProgress(day))) +
     '<button class="dmore' + (S.dayMenu ? " on" : "") + '" data-act="daymenu" aria-label="Day options">' +
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>' +
     "</div></div>" +
     (restView ? nextSessionHtml(dp, day) : "") +
+    (freshView
+      ? '<button class="nextses" data-act="dayswap-off"><span class="grow"><small>CLEARED \u00b7 ' +
+        esc(String(day.title || day.name).toUpperCase()) + "</small><b>Undo clear</b>" +
+        "<span>Still counts as this program day \u00b7 back to normal next week</span></span>" +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 010 11H11"></path></svg></button>'
+      : "") +
     (dl

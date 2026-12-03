@@ -674,6 +674,41 @@ function daySwap(day) {
   const w = S.log.weeks[wkNow()] || {};
   return w[daySwapKey(day.id)] || null;
 }
+/* Clearing a day is a day swap with nothing in it: the program's exercises
+   step aside for the week and you build your own with Add an exercise.
+   Extras already on the day that have no logged sets ride along on the swap
+   record so Undo / Back to the program can put them back; extras with logged
+   sets stay where they are, because logged work is never hidden. */
+function clearForOwn(day, di) {
+  const wk = wkNow();
+  if (!S.log.weeks[wk]) S.log.weeks[wk] = {};
+  const w = S.log.weeks[wk];
+  const stash = {};
+  dayExtras(di).forEach(function (it) {
+    const e = w[it.key];
+    const touched = e && setIdx(e).some(function (i) { return e[i] && (e[i].d || e[i].w || e[i].r); });
+    if (touched) return;
+    stash[it.key] = e;
+    delete w[it.key];
+  });
+  w[daySwapKey(day.id)] = { t: "Your own workout", own: 1, stash: stash };
+  return wk;
+}
+/* put stashed extras back; if a new extra has taken a key, use the next free one */
+function unstashDay(w, di, stash) {
+  const pid = activeProgram() ? activeProgram().id : "";
+  Object.keys(stash || {}).forEach(function (k) {
+    if (!stash[k]) return;
+    let key = k;
+    if (w[key]) {
+      let n = 0;
+      while (w[pid + ":d" + di + "a" + n]) n++;
+      key = pid + ":d" + di + "a" + n;
+    }
+    w[key] = stash[k];
+  });
+}
+
 /* what the day actually presents this week: a traded day hides the program's
    own exercises so progress and the summary count only what is real */
 function liveDayItems(day) {
