@@ -1,8 +1,8 @@
 {
   "target": "WorkoutApp.html",
   "parts": 14,
-  "bytes": 396018,
-  "sha256": "966473f2617ff389474971462accdd39b4b475b2efa1055307c8ecf0e674ebd8",
+  "bytes": 400995,
+  "sha256": "3777bbba8b0c8c903b22f92098d0d4f22e9fe312d9f5811cb6cacc0b75421ca8",
   "chunk_bytes": 24576,
-  "build": "2026.12.03.1"
+  "build": "2026.12.07.1"
 }

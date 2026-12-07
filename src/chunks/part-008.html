@@ -60,6 +60,26 @@ function vAddExSheet() {
 function vDaySwapSheet() {
   const p = S.sheet;
   const singles = S.programs.filter(isSingle);
+  const dp = parsedProgram();
+  const slots = dp.days.length + restSlotCount(dp);
+  const mine = [];
+  for (let k = 0; k < slots; k++) {
+    const d = dayAt(dp, k);
+    if (k === p.di || d.rest || !d.items.some(function (x) { return x.kind === "ex"; })) continue;
+    const lp = liftProgress(d);
+    mine.push(
+      '<button class="pbrow" style="width:100%;text-align:left" data-act="dayswap-pickday" data-i="' + k + '">' +
+      '<div class="grow"><div style="color:var(--faint);font-size:11px;letter-spacing:.08em;text-transform:uppercase">' +
+      esc(slotWhen(dp, k)) + "</div>" +
+      '<div style="font-size:15px;font-weight:600">' + esc(d.title || d.name) + "</div>" +
+      '<div style="color:var(--faint);font-size:12px">' + plu(lp.total, "lift") +
+      (lp.done ? " \u00b7 " + lp.done + " done" : "") + "</div></div>" +
+      '<span style="color:var(--brass);font-size:13px">Use &rsaquo;</span></button>'
+    );
+  }
+  const progList = mine.length
+    ? '<div class="eyebrow on" style="margin:4px 0 8px">From this program</div><div class="pblist">' + mine.join("") + "</div>"
+    : "";
   const list = singles.length
     ? '<div class="pblist">' +
       singles.map(function (g) {
@@ -75,14 +95,18 @@ function vDaySwapSheet() {
           '<span style="color:var(--brass);font-size:13px">Use &rsaquo;</span></button>'
         );
       }).join("") + "</div>"
+    : mine.length
+    ? ""
     : '<p style="color:var(--faint);font-size:14px;line-height:1.6">No grab-and-go workouts yet. ' +
       "Add one on the Programs tab &mdash; a single workout, no week structure &mdash; and it will be listed here.</p>";
   return sheetShell(
     "Just for this week",
     "Swap the whole day",
     '<p style="color:var(--mute);font-size:13px;line-height:1.6;margin:0 0 12px">Trade ' +
-      esc(p.orig) + " for one of your grab-and-go workouts. Logging it still completes this " +
-      "program day, and the program is back next week.</p>" + list +
+      esc(p.orig) + " for another day from this program or one of your grab-and-go workouts. " +
+      "Logging it still completes this program day, and the program is back next week.</p>" + progList +
+      (singles.length ? '<div class="eyebrow on" style="margin:' + (mine.length ? "18px" : "4px") +
+        ' 0 8px">Grab-and-go</div>' : "") + list +
       '<div class="row" style="gap:12px;margin-top:20px">' +
       '<button class="btn-ghost" data-act="sheet-close">Cancel</button></div>'
   );

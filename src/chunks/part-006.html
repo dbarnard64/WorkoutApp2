@@ -400,6 +400,39 @@ function dayProgress(day) {
 /* rest-day hero: the next programmed day this week, tappable */
 /* rest-day hero: the next programmed day - later this week, or the start of
    next week when the rest day is the last slot - labelled with its real date */
+/* "Fri, 4 Dec" for a slot in the week on screen, or the day's own name */
+function slotWhen(dp, k) {
+  const d = dayAt(dp, k);
+  const wd = ["monday","tuesday","wednesday","thursday","friday","saturday","sunday"].indexOf(String(d.name || "").toLowerCase());
+  let when = null;
+  if (progAnchorISO()) {
+    when = anchorOf(S.weekOff);
+    when.setDate(when.getDate() + k);
+  } else if (wd >= 0) {
+    when = mondayOf(S.weekOff);
+    when.setDate(when.getDate() + wd);
+  }
+  return when ? when.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : d.name || "";
+}
+/* this week, has another day swapped in this program day's session? -> that slot */
+function movedTo(dp, day) {
+  const slots = dp.days.length + restSlotCount(dp);
+  for (let k = 0; k < slots; k++) {
+    const sw = daySwap(dayAt(dp, k));
+    if (sw && sw.from && sw.from === day.id) return k;
+  }
+  return -1;
+}
+
+/* a day whose session went elsewhere this week, with nothing logged on it,
+   reads like a rest day: -> the slot it moved to, else -1 */
+function movedAway(dp, day) {
+  if (!day || day.rest || daySwap(day)) return -1;
+  const k = movedTo(dp, day);
+  if (k < 0) return -1;
+  return dayProgress(day).done || sessionFor(day.id) ? -1 : k;
+}
+
 function nextSessionHtml(dp, day) {
   const slots = dp.days.length + restSlotCount(dp);
   const idx = dayIndexOf(day);

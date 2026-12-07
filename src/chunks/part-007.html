@@ -75,11 +75,12 @@ function vStrip(dp) {
     '<div class="strip"><div class="wrap" style="display:flex;gap:8px">' +
     dp.days
       .map((d, i) => {
-        const pr = dayProgress(d);
+        const mvA = movedAway(dp, d) >= 0;
+        const pr = mvA ? { done: 0, total: 0 } : dayProgress(d);
         const isToday =
           tIdx >= 0 ? S.weekOff === 0 && i === tIdx : d.name.toLowerCase() === today;
         const cls =
-          "pill" +
+          "pill" + (mvA ? " rest" : "") +
           (i === S.dayIdx ? " on" : "") +
           (isToday ? " today" : "");
         return (
@@ -93,7 +94,7 @@ function vStrip(dp) {
             }
             const dn = nm.match(/^day\s*(\d+)/i);
             return dn ? "D" + dn[1] : nm.slice(0, 3);
-          })(d.name), dnum(i, d.name), pr, d.id, !d.rest && d.items.some(function (x) { return x.kind === "ex"; })) +
+          })(d.name), dnum(i, d.name), pr, d.id, !mvA && !d.rest && d.items.some(function (x) { return x.kind === "ex"; })) +
           "</button>"
         );
       })
@@ -423,6 +424,8 @@ function vTrain(dp) {
   const restView = !!day.rest && !swapDay && !single;
   /* a cleared day reads like a rest day until you add your own lifts */
   const freshView = !!(swapDay && swapDay.own) && !single;
+  const movedK = single ? -1 : movedAway(dp, day);
+  const movedView = movedK >= 0;
   const freshEmpty = freshView && !liftProgress(day).total;
   let body;
   if (S.reorder) {
@@ -450,10 +453,16 @@ function vTrain(dp) {
       '<button class="btn-primary" data-act="reorder-off">Done</button></div>';
   } else {
     const swapd = swapDay;
+    const mv = swapd ? -1 : movedTo(dp, day);
+    const movedNote = mv >= 0
+      ? '<div class="warn" style="margin-bottom:12px">Moved to ' + esc(slotWhen(dp, mv)) +
+        " &mdash; you're doing this session there this week. You can still log it here.</div>"
+      : "";
     body = swapd && swapd.own
       ? ""
       : swapd
       ? '<div class="warn" style="margin-bottom:12px">' +
+        (swapd.from ? esc(swapd.fromWhen ? swapd.fromWhen.split(",")[0] + "'s " : "") : "") +
         esc(swapd.t || "Stand-in workout") +
         (day.rest
           ? " &mdash; trained on a rest day. Logging it counts toward this week, " +
@@ -479,6 +488,7 @@ function vTrain(dp) {
       (items.some((x) => x.kind === "ex") || restView
         ? ""
         : '<div style="color:var(--faint);font-size:14px">Rest day &mdash; nothing logged here.</div>');
+    body = movedNote + body;
     const gone = swapd ? [] : items.filter((x) => x.kind === "ex" && dropped(x));
     if (gone.length)
       body +=
@@ -504,6 +514,7 @@ function vTrain(dp) {
       body +=
         '<button class="finish' + (session ? " logged" : "") + '" data-act="finish">' +
         (session ? "Session logged · view summary" : "Finish workout") + "</button>";
+    if (movedView) body = ""; /* the session lives on the other day; nothing to do here */
   }
 
   return (
@@ -525,22 +536,32 @@ function vTrain(dp) {
       ? ""
       : restView
         ? '<h1 class="resth1">Rest</h1>'
+        : movedView
+        ? '<h1 class="resth1">Moved</h1>'
         : freshView
         ? '<h1' + (freshEmpty ? ' class="resth1"' : "") + ">Fresh day</h1>"
-        : "<h1>" + esc((day.rest && swapDay && swapDay.t) || day.title || day.name) + "</h1>") +
+        : "<h1>" + esc(((day.rest || (swapDay && swapDay.from)) && swapDay && swapDay.t) || day.title || day.name) + "</h1>") +
     (single
       ? ""
       : restView
         ? '<div class="dhsub">Nothing programmed today.</div>'
+        : movedView
+        ? '<div class="dhsub">' + esc(day.title || day.name) + " is on " + esc(slotWhen(dp, movedK)) + " this week.</div>"
         : freshEmpty
         ? '<div class="dhsub">A blank slate. Add your own lifts below.</div>'
         : '<div class="dhsub tnum">' + plu(liftProgress(day).total, "lift") + " \u00b7 " + plu(pr.total, "set") +
           (finisherName(day) ? " \u00b7 " + esc(finisherName(day).toLowerCase()) + " finisher" : "") + "</div>") +
-    "</div>" + '<div class="dhside">' + (restView || freshEmpty ? "" : dayRing(liftProgress(day))) +
+    "</div>" + '<div class="dhside">' + (restView || freshEmpty || movedView ? "" : dayRing(liftProgress(day))) +
     '<button class="dmore' + (S.dayMenu ? " on" : "") + '" data-act="daymenu" aria-label="Day options">' +
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>' +
     "</div></div>" +
     (restView ? nextSessionHtml(dp, day) : "") +
+    (movedView
+      ? '<button class="nextses" data-act="day-go" data-i="' + movedK + '" data-w="0"><span class="grow"><small>MOVED TO \u00b7 ' +
+        esc(slotWhen(dp, movedK).toUpperCase()) + "</small><b>" + esc(day.title || day.name) + "</b><span>" +
+        plu(liftProgress(day).total, "lift") + " \u00b7 to undo, use Back to the program there</span></span>" +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"></path></svg></button>'
+      : "") +
     (freshView
       ? '<button class="nextses" data-act="dayswap-off"><span class="grow"><small>CLEARED \u00b7 ' +
         esc(String(day.title || day.name).toUpperCase()) + "</small><b>Undo clear</b>" +

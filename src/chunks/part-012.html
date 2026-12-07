@@ -433,6 +433,32 @@ document.addEventListener("click", (ev) => {
         orig: dsd.title || dsd.name };
       break;
     }
+    case "dayswap-pickday": {
+      const sh = S.sheet;
+      const dpp = parsedProgram();
+      const src = dayAt(dpp, +el.dataset.i);
+      if (!src || src.rest) break;
+      const wkd = wkNow();
+      if (!S.log.weeks[wkd]) S.log.weeks[wkd] = {};
+      const pidd = activeProgram().id;
+      S.log.weeks[wkd][daySwapKey(sh.dayId)] = {
+        t: src.title || src.name || "Program day", from: src.id, fromWhen: slotWhen(dpp, +el.dataset.i) };
+      /* a snapshot of that day's lifts, in its order, minus anything removed for the week */
+      src.items.forEach(function (it) {
+        if (it.kind !== "ex" || dropped(it)) return;
+        let n = 0;
+        while (S.log.weeks[wkd][pidd + ":d" + sh.di + "a" + n]) n++;
+        S.log.weeks[wkd][pidd + ":d" + sh.di + "a" + n] = {
+          n: it.name,
+          sets: Math.min(20, Math.max(1, parseInt(it.sets, 10) || 3)),
+          reps: (it.reps || "") + "",
+          ds: 1,
+        };
+      });
+      persist();
+      S.sheet = null;
+      break;
+    }
     case "dayswap-pick": {
       const sh = S.sheet;
       const g = S.programs.find(function (x) { return x.id === el.dataset.pid; });
