@@ -29,6 +29,19 @@ function buildOf(html) {
   return m ? m[1] : null;
 }
 
+/* build stamps are YYYY.MM.DD.N: compare as numbers, so .10 comes after .9 */
+function newer(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (isNaN(x) || isNaN(y)) return a !== b;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
 function isPage(req) {
   return req.mode === "navigate" || (req.headers.get("accept") || "").indexOf("text/html") >= 0;
 }
@@ -41,25 +54,48 @@ function tell(build) {
   });
 }
 
-/* Store a fresh page if it is whole, and say so if it is a different build
-   from the one stored before it. */
+/* Store a fresh page if it is whole, and say so if it is a newer build than
+   the one stored before it. Whatever the server sends is stored (a deliberate
+   rollback still lands), but only a step forward is announced.
+
+   The page is stored under its address without the query, replacing every
+   variant: a copy kept under "?fbclid=..." would otherwise be found first by
+   an ignoreSearch lookup and pin the phone to an old build. The new copy goes
+   in before the variants come out, so there is never a moment with no page
+   stored - a worker stopped in between would leave the next launch waiting on
+   the network. */
 function keep(req, res) {
   const type = res.headers.get("content-type") || "text/html; charset=utf-8";
+  const url = req.url.split("#")[0].split("?")[0];
   return res.text().then(function (body) {
     if (!whole(body)) return;
     return caches.open(CACHE).then(function (c) {
       return c
-        .match(req, { ignoreSearch: true })
+        .match(url, { ignoreSearch: true })
         .then(function (old) {
           return old ? old.text() : "";
         })
         .then(function (was) {
           return c
-            .put(req, new Response(body, { status: 200, headers: { "content-type": type } }))
+            .put(url, new Response(body, { status: 200, headers: { "content-type": type } }))
+            .then(function () {
+              return c.keys(url, { ignoreSearch: true });
+            })
+            .then(function (ks) {
+              return Promise.all(
+                ks
+                  .filter(function (k) {
+                    return k.url !== url;
+                  })
+                  .map(function (k) {
+                    return c.delete(k);
+                  })
+              );
+            })
             .then(function () {
               const a = buildOf(was);
               const b = buildOf(body);
-              if (a && b && a !== b) return tell(b);
+              if (a && b && newer(b, a)) return tell(b);
             });
         });
     });

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Pre-publish smoke test for the Iron Log build.
 
-The manifest hash proves the chunks assembled into the file we meant to ship.
-It says nothing about whether that file works. This does: it boots the assembled
-build in headless Chromium and refuses the deploy if the app does not come up.
+Boots the staged build in headless Chromium and refuses the deploy if the app
+does not come up, then runs the regression suite (tools/regress.py).
 
     python3 tools/smoke.py WorkoutApp.html
 

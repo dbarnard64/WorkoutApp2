@@ -51,6 +51,9 @@ def fresh(browser, url, touch=False):
     pg.goto(url, wait_until="load")
     pg.wait_for_timeout(900)
     pg.evaluate("setSetting({autoRest:false}); render()")
+    # let that save land: the app flushes a pending save when the page is left,
+    # which would otherwise overwrite data a check seeds before reloading
+    pg.wait_for_timeout(400)
     return ctx, pg, errs
 
 
@@ -354,6 +357,60 @@ def remove_and_grab_checks(browser, url, c):
     ctx.close()
 
 
+def data_safety_checks(browser, url, c):
+    # moving a numbered program's start later re-labels weeks but never folds them together
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("""(() => { clearTimeout(saveTimer); saveTimer = null; localStorage.setItem(KEY, JSON.stringify({
+      programs: [{ id: 'pA', title: 'Numbered', start: '2026-10-21',
+        raw: 'Numbered\\nDay 1 - Push\\nBench - 3x8\\nDay 2 - Pull\\nRow - 3x8' }],
+      activeId: 'pA',
+      log: { weeks: { '2026-10-21': { 'pA:d0e0': { 0: { d: true, w: '80', r: '8' }, n: 'Bench' } },
+                      '2026-10-28': { 'pA:d0e0': { 0: { d: true, w: '85', r: '8' }, n: 'Bench' } } },
+             sessions: {}, settings: { autoRest: false } } })); })()""")
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(900)
+    pg.evaluate("setStart('pA', '2026-10-23'); saveNow()")
+    ws = pg.evaluate("""Object.keys(S.log.weeks).filter(k => S.log.weeks[k]['pA:d0e0']).map(k => S.log.weeks[k]['pA:d0e0'][0].w).sort()""")
+    c.ok(ws == ["80", "85"], "moving the start date keeps every logged week (%s)" % ws)
+    c.ok(errs == [], "no page errors moving the start date")
+    ctx.close()
+
+    ctx, pg, errs = fresh(browser, url)
+    # two entries parked under one name both survive
+    got = pg.evaluate("""(() => { const out = { 'p:x:bench': { n: 'Bench', 0: { d: true, w: '100', r: '5' } } };
+      parkEntry(out, 'p:x:bench', { n: 'Bench', 0: { d: true, w: '60', r: '12' } });
+      return Object.keys(out).map(k => out[k][0].w).sort(); })()""")
+    c.ok(got == ["100", "60"], "parking never overwrites a parked entry (%s)" % got)
+    # undo puts the set back in the week it was cleared in
+    got = pg.evaluate("""(() => { const it = currentDay().items.find(x => x.kind === 'ex');
+      const wk0 = wkNow();
+      patch(it.key, 0, { w: '50', r: '5', d: true }, it.name);
+      const prev = JSON.parse(JSON.stringify(entriesFor(it.key)[0]));
+      patch(it.key, 0, { w: '', r: '', d: false }, it.name);
+      offerUndo(it.key, 0, it.name, prev);
+      S.weekOff = -1; takeUndo(); S.weekOff = 0;
+      const back = S.log.weeks[wk0][it.key][0];
+      const other = Object.keys(S.log.weeks).filter(k => k !== wk0 && S.log.weeks[k][it.key]).length;
+      return [back.w, !!back.d, other]; })()""")
+    c.ok(got == ["50", True, 0], "undo restores into the week it came from (%s)" % got)
+    # kg -> lb -> kg leaves weights exactly as logged
+    got = pg.evaluate("""(() => { const it = currentDay().items.find(x => x.kind === 'ex');
+      patch(it.key, 1, { w: '82,5', r: '8', d: true }, it.name);
+      convertAll('lb'); const lb = entriesFor(it.key)[1].w; convertAll('kg');
+      return [lb, entriesFor(it.key)[1].w]; })()""")
+    c.ok(got == ["182", "82,5"], "switching units and back keeps logged weights (%s)" % got)
+    # a malformed backup is refused before anything is replaced
+    got = pg.evaluate("""(() => { const before = JSON.stringify(S.programs);
+      const r1 = restoreBackup(JSON.stringify({ programs: [{ x: 1 }] }));
+      const r2 = restoreBackup(JSON.stringify({ programs: 'x' }));
+      const r3 = restoreBackup(JSON.stringify({ programs: [{ id: 'q', raw: 'Q' }], log: { weeks: [] } }));
+      return [r1, r2, r3, JSON.stringify(S.programs) === before]; })()""")
+    c.ok(got == [False, False, False, True], "malformed backups are refused and nothing changes (%s)" % got)
+    c.ok(pg.evaluate("buildNewer('2026.12.08.10', '2026.12.08.9') && !buildNewer('2026.12.07.3', '2026.12.08.1')"),
+         "build stamps compare as numbers")
+    c.ok(errs == [], "no page errors in data safety checks")
+    ctx.close()
+
+
 def rest_day_checks(browser, url, c):
     # a numbered program anchored on a Saturday has a rest slot on Friday;
     # its next session is next week's Day 1
@@ -411,13 +468,105 @@ def parser_checks(browser, url, c):
     ctx.close()
 
 
+def sw_checks(browser, url, c):
+    # The page only registers sw.js on https, so nothing above touches the
+    # offline worker. Here it runs on a private copy of the served page and
+    # sw.js (localhost counts as secure), where builds can be swapped freely
+    # without touching the files under test.
+    import http.server, shutil, socketserver, tempfile, threading, urllib.request
+
+    base_url = url.rsplit("/", 1)[0] + "/"
+    name = url.rsplit("/", 1)[1].split("?")[0]
+    page = urllib.request.urlopen(url).read()
+    try:
+        swjs = urllib.request.urlopen(base_url + "sw.js").read()
+    except Exception:  # testing src/WorkoutApp.html: the worker lives in the repo root
+        import os
+        swjs = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sw.js"), "rb").read()
+    m = re.search(rb'<meta name="build" content="([^"]+)"', page)
+    if not m:
+        c.ok(False, "sw checks: page has no build stamp")
+        return
+    cur = m.group(0)
+    root = tempfile.mkdtemp(prefix="ironlog-sw-")
+    open(root + "/sw.js", "wb").write(swjs)
+
+    def serve(stamp, cut=False):
+        data = page.replace(cur, ('<meta name="build" content="%s"' % stamp).encode())
+        open(root + "/" + name, "wb").write(data[: len(data) // 2] if cut else data)
+
+    class H(http.server.SimpleHTTPRequestHandler):
+        def __init__(s, *a, **k):
+            super().__init__(*a, directory=root, **k)
+
+        def log_message(s, *a):
+            pass
+
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    u = "http://localhost:%d/%s" % (httpd.server_address[1], name)
+
+    KEYS = """async () => { const c = await caches.open('ironlog-v3');
+      return (await c.keys()).map(r => r.url.replace(location.origin, '')); }"""
+    STORED = """async () => { const c = await caches.open('ironlog-v3');
+      const r = await c.match(location.href.split('?')[0]); if (!r) return null;
+      return (/<meta name="build" content="([^"]+)"/.exec(await r.text()) || [])[1] || null; }"""
+
+    ctx = browser.new_context()
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("dialog", lambda d: d.dismiss())
+    try:
+        serve("2026.12.08.1")
+        pg.goto(u, wait_until="load"); pg.wait_for_timeout(600)
+        pg.evaluate("navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)")
+        pg.goto(u + "?fbclid=abc", wait_until="load"); pg.wait_for_timeout(1200)
+        c.ok(pg.evaluate("!!navigator.serviceWorker.controller"), "sw: the worker controls the page")
+        keys = pg.evaluate(KEYS)
+        c.ok(keys == ["/" + name], "sw: page stored once, without its query (%s)" % keys)
+
+        # a newer build is stored behind the open page and offered
+        serve("2026.12.08.10")
+        pg.reload(wait_until="load"); pg.evaluate("touchedYet = true"); pg.wait_for_timeout(1500)
+        c.ok(pg.evaluate("ownBuild()") == "2026.12.08.1", "sw: opens instantly from the stored build")
+        c.ok(pg.evaluate(STORED) == "2026.12.08.10", "sw: newer build stored in the background (%s)" % pg.evaluate(STORED))
+        pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(300)
+        c.ok(pg.evaluate("updateReady") == "2026.12.08.10", "sw: newer build offered (%r)" % pg.evaluate("updateReady"))
+        pg.reload(wait_until="load"); pg.wait_for_timeout(600)
+        c.ok(pg.evaluate("ownBuild()") == "2026.12.08.10", "sw: reload lands on the newer build")
+
+        # a rollback is stored but never offered as an update
+        serve("2026.12.08.9")
+        pg.reload(wait_until="load"); pg.evaluate("touchedYet = true"); pg.wait_for_timeout(1500)
+        pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(300)
+        c.ok(pg.evaluate(STORED) == "2026.12.08.9", "sw: a rollback is still stored")
+        c.ok(not pg.evaluate("updateReady"), "sw: a rollback is not offered (%r)" % pg.evaluate("updateReady"))
+
+        # a page cut short is never stored; the app still opens offline
+        serve("2026.12.10.1", cut=True)
+        pg.reload(wait_until="load"); pg.wait_for_timeout(1500)
+        c.ok(pg.evaluate(STORED) == "2026.12.08.9", "sw: a half-downloaded page is not stored (%s)" % pg.evaluate(STORED))
+        ctx.set_offline(True)
+        pg.reload(wait_until="load"); pg.wait_for_timeout(1000)
+        c.ok(pg.evaluate("typeof appAlive !== 'undefined' && appAlive === true"), "sw: the app opens offline")
+        ctx.set_offline(False)
+        c.ok(errs == [], "sw: no page errors (%s)" % errs[:2])
+    finally:
+        ctx.close()
+        httpd.shutdown()
+        httpd.server_close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def run(url):
     from playwright.sync_api import sync_playwright
 
     c = Checks()
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, rest_day_checks, parser_checks, library_and_theme_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check

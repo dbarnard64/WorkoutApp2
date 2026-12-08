@@ -99,27 +99,23 @@ Program length is read from any "8 weeks" in the text, or from the highest week 
 
 Ask Claude for the change you want and it deploys — from a phone is fine. Logged sets live in each phone's browser rather than in the file, so updates never wipe your history.
 
-**Do not upload a new `WorkoutApp.html` over the old one.** That file is now built, not edited. The source of truth is `src/chunks/`, and the next deploy would overwrite anything pasted over the top of it.
+**Upload the new app to `src/WorkoutApp.html`, not over `WorkoutApp.html`.** The root `WorkoutApp.html` is the live page; only the deploy workflow writes it, after the upload has passed its tests. GitHub Pages serves whatever is on `main`, so a file uploaded straight over the live one would reach phones untested.
+
+Before uploading, bump the build stamp in `<meta name="build" content="YYYY.MM.DD.N">`. Phones are only offered a build newer than the one they are running, so the deploy refuses an upload whose stamp is not newer.
 
 ### How a deploy works
 
-The app is split into ~24 KB line-aligned chunks under `src/chunks/`, with `manifest.json` recording the part count, byte length and sha256 of the finished file. A change means pushing only the chunks it touches, not the whole 200 KB.
+On every push to `main`, `.github/workflows/deploy.yml` runs `tools/publish.py stage`, which:
 
-On every push to `main`, `.github/workflows/deploy.yml`:
+1. checks the upload's build stamp is newer than the live one
+2. keeps the live `WorkoutApp.html` as `previous.html` and copies the upload over it
 
-1. reassembles `WorkoutApp.html` from the chunks
-2. checks the sha256 against the manifest — did it build what was intended?
-3. boots the result in headless Chromium — does what it built actually work?
-4. only then commits the published file
+Then it boots the result in headless Chromium and runs the regression suite (`tools/smoke.py`, which calls `tools/regress.py`): the app must render, parse a program, survive a reload, pass every behaviour check, and keep `</html>` within the last 200 bytes, the window `sw.js` uses to decide a downloaded page arrived whole. Only then is the published file committed.
 
-Step 2 catches an incomplete or corrupted chunk push. Step 3 (`tools/smoke.py`) catches a build that assembles perfectly and then white-screens: it checks the app renders, parses a program, survives a reload, and keeps `</html>` within the last 200 bytes, which is the window `sw.js` uses to decide a downloaded page arrived whole.
+Any step failing stops the run and leaves the live file untouched.
 
-Either check failing stops the run and leaves the live file untouched.
+To run the same tests locally: `python -m pip install playwright`, `python -m playwright install chromium`, then `python tools/smoke.py src/WorkoutApp.html`.
 
 ### If a deploy goes wrong anyway
 
 The build being replaced is kept at **https://dbarnard64.github.io/WorkoutApp2/previous.html** — open that and carry on. Your logged sets are in the browser, not the file, so the old version sees all of them.
-
-### Rebuilding the chunks
-
-If the chunks ever get out of step with the published file, delete `src/chunks/manifest.json` and push. The workflow re-splits `WorkoutApp.html` into fresh chunks and commits them.

@@ -1,0 +1,39 @@
+# Iron Log (WorkoutApp2) — notes for Claude Code
+
+Single-file vanilla-JS PWA workout tracker. Owner: Dylan (uses it on iPhone, kg, comma decimals). A training partner and friends use it too.
+
+- Live: https://dbarnard64.github.io/WorkoutApp2/WorkoutApp.html
+- Repo: dbarnard64/WorkoutApp2, branch `main`
+- Rollback copy: `previous.html` (written by CI on each publish)
+
+## Source of truth
+
+`src/WorkoutApp.html` — the whole app in one file. Dylan uploads it there.
+`WorkoutApp.html` (repo root) is the **live** page, written only by CI after the upload passes its tests — never edit or upload over it directly. `previous.html` is the rollback copy CI writes on each publish.
+
+Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings → Offline. Every upload must bump it: CI refuses a stamp that isn't newer than the live one, and phones are only offered newer builds.
+
+## Tools
+
+- `python tools/publish.py stage|check` — stage the upload as the live file (keeping the old one as previous.html), or report what's live vs uploaded
+- `python tools/smoke.py src/WorkoutApp.html` — headless Chromium boot test, then runs `tools/regress.py` (regression suite)
+- Playwright is needed locally: `python -m pip install playwright` then `python -m playwright install chromium`
+- `.github/workflows/deploy.yml` — on push to `main`: publish.py stage (stamp gate) → smoke + regress → commit the live `WorkoutApp.html`
+
+## Workflow rules
+
+1. Edit `src/WorkoutApp.html`. Update the build stamp.
+2. Patch byte-exact: Python `bytes.replace()` with `assert b.count(old) == 1`. No line-number offsets. Never retype existing content by hand — escape sequences like `\u2014` inside JS strings get corrupted.
+3. Before shipping: `node --check` on extracted JS, smoke + regress all green.
+4. `sw.js` only caches the page if `</html>` sits within the last 200 bytes. Never append anything after `</html>`.
+5. Service worker is stale-while-revalidate for the page: the phone opens the stored copy instantly and fetches a fresh one behind it. A new build is applied automatically if found in the first 3 s after launch, otherwise offered as a reload button. Only builds newer than the running one are offered (`buildNewer`). Non-page files are network-first.
+6. Data lives in localStorage on the device. Any change to stored data shapes or name keys (`nn()` versioning) needs a one-time migration; never touch logged sets.
+7. `persist()` is debounced 300 ms and flushed on pagehide/hidden (`saveNow`). Tests that seed localStorage and reload must let a pending save land first.
+
+## Product rules (from Dylan)
+
+- UI changes only unless he asks: don't change functionality or interactions without flagging and asking first.
+- Current design is "Ember v2": amber accent, finished lifts dimmed grey, lifts-done ring in day card, numeral date picker, Big Shoulders Display font, no "Up next" banner, flat "fade up" buttons (no 3D/raised).
+- Dark themes keep pure black backgrounds; light themes keep white.
+- Rest timer must keep working but don't design around it.
+- End each session with a commit name + description in the repo's established style.

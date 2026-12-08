@@ -1,19 +1,15 @@
 name: deploy
 
-# Chunked deploy for the Iron Log single-file build.
+# Deploy for the Iron Log single-file app.
 #
-# First run (no manifest yet): splits the committed WorkoutApp.html into
-# src/chunks/ and commits them, so no large upload is needed to bootstrap.
+# Upload the whole app to src/WorkoutApp.html. Every push to main then:
+#   1. checks the upload's build stamp is newer than the live one
+#   2. keeps the live WorkoutApp.html as previous.html and copies the upload over it
+#   3. boots it in headless Chromium and runs the regression suite
+#   4. only then commits the published file
 #
-# Every run after that:
-#   1. reassemble WorkoutApp.html from the chunks
-#   2. verify the sha256 against the manifest  - did we build what we meant to?
-#   3. boot the result in headless Chromium    - does what we built actually work?
-#   4. only then commit the published file
-#
-# Either check failing fails the run and leaves the live file untouched, so a
-# broken build never reaches a phone. The build it replaces is kept as
-# previous.html for rollback without git.
+# Any step failing fails the run and leaves the live file untouched, so a
+# broken build never reaches a phone. previous.html is the rollback copy.
 
 on:
   push:
@@ -31,20 +27,13 @@ jobs:
   deploy:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"  # smoke.py imports regress.py; keep .pyc out of git add -A
     steps:
       - uses: actions/checkout@v4
 
-      - name: Seed chunks or assemble build
-        run: |
-          set -euo pipefail
-          if [ ! -f src/chunks/manifest.json ]; then
-            echo "No manifest - seeding chunks from WorkoutApp.html"
-            python3 tools/chunk.py split
-            echo "MODE=seed" >> "$GITHUB_ENV"
-          else
-            python3 tools/chunk.py build
-            echo "MODE=publish" >> "$GITHUB_ENV"
-          fi
+      - name: Stage the uploaded build
+        run: python3 tools/publish.py stage
 
       - name: Install browser for the smoke test
         if: env.MODE == 'publish'
@@ -53,7 +42,7 @@ jobs:
           pip install --quiet playwright
           playwright install --with-deps chromium
 
-      - name: Smoke test the assembled build
+      - name: Smoke and regression test the staged build
         if: env.MODE == 'publish'
         run: python3 tools/smoke.py WorkoutApp.html
 
@@ -67,9 +56,17 @@ jobs:
             echo "Nothing changed - live file is already current."
             exit 0
           fi
+          # A newer upload landed while this run was testing: its own run is
+          # queued behind this one and publishes the latest, so step aside
+          # rather than fail the push.
+          git fetch --quiet origin main
+          if [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
+            echo "main moved on during this run - the newer run publishes instead."
+            exit 0
+          fi
           git commit -m "chore($MODE) [skip ci]"
           git push
 
       - name: Summary
         run: |
-          python3 tools/chunk.py check >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/publish.py check >> "$GITHUB_STEP_SUMMARY"
