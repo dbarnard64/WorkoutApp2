@@ -41,6 +41,32 @@ SWIPE = """(dx) => { const h = document.querySelector('.dayhead'); const r = h.g
   fire('touchend', [], [mk(x0 + dx, y0)]); }"""
 
 
+STATE = """JSON.stringify({ p: S.programs, a: S.activeId, l: S.log, o: Object.keys(S.log.weeks) },
+  (k, v) => (k === 'ggRun' && v && typeof v === 'object' && !Object.keys(v).length ? undefined : v))"""
+
+
+def first_diff(a, b, path=""):
+    """where two JSON values first differ, for a readable failure"""
+    if type(a) != type(b) or not isinstance(a, (dict, list)):
+        return None if a == b else "%s: %r -> %r" % (path or "/", str(a)[:60], str(b)[:60])
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return "%s: %d items -> %d" % (path, len(a), len(b))
+        pairs = [(str(i), a[i], b[i]) for i in range(len(a))]
+    else:
+        if list(a) != list(b):
+            return "%s: keys %s -> %s" % (path, list(a)[:5], list(b)[:5])
+        pairs = [(k, a[k], b[k]) for k in a]
+    for k, x, y in pairs:
+        d = first_diff(x, y, path + "/" + k)
+        if d:
+            return d
+    return None
+
+
+CLEAR = "Object.keys(localStorage).filter((k) => k.indexOf('ironlog') === 0).forEach((k) => localStorage.removeItem(k));"
+
+
 class Checks:
     def __init__(self, engine="chromium"):
         self.failed, self.passed, self.warnings = [], 0, []
@@ -358,7 +384,7 @@ def remove_and_grab_checks(browser, url, c):
     # A grab-and-go done Monday and opened again Wednesday starts clean,
     # with Monday filed under its own run and still in history
     ctx, pg, errs = fresh(browser, url)
-    pg.evaluate("""(() => { localStorage.setItem(KEY, JSON.stringify({
+    pg.evaluate("""(() => { """ + CLEAR + """ localStorage.setItem('ironlog.v1', JSON.stringify({
       programs: [{ id: 'pG', title: 'Back Pump', raw: 'Back Pump\\nPull Day\\nLat Pulldown - 3x10\\nCable Row - 3x12' }],
       activeId: 'pG',
       log: { weeks: { '2026-11-02': { 'pG:d0e0': { 0: { d: true, w: '70', r: '10' }, n: 'Lat Pulldown' } } },
@@ -377,7 +403,7 @@ def remove_and_grab_checks(browser, url, c):
 def data_safety_checks(browser, url, c):
     # moving a numbered program's start later re-labels weeks but never folds them together
     ctx, pg, errs = fresh(browser, url)
-    pg.evaluate("""(() => { clearTimeout(saveTimer); saveTimer = null; localStorage.setItem(KEY, JSON.stringify({
+    pg.evaluate("""(() => { clearTimeout(saveTimer); saveTimer = null; """ + CLEAR + """ localStorage.setItem('ironlog.v1', JSON.stringify({
       programs: [{ id: 'pA', title: 'Numbered', start: '2026-10-21',
         raw: 'Numbered\\nDay 1 - Push\\nBench - 3x8\\nDay 2 - Pull\\nRow - 3x8' }],
       activeId: 'pA',
@@ -432,7 +458,7 @@ def rest_day_checks(browser, url, c):
     # a numbered program anchored on a Saturday has a rest slot on Friday;
     # its next session is next week's Day 1
     ctx, pg, errs = fresh(browser, url)
-    pg.evaluate("""(() => { localStorage.setItem(KEY, JSON.stringify({
+    pg.evaluate("""(() => { """ + CLEAR + """ localStorage.setItem('ironlog.v1', JSON.stringify({
       programs: [{ id: 'pS', title: 'Six', start: '2026-10-24',
         raw: 'Six\\nDay 1 - Chest\\nBench - 4x8\\nDay 2 - Back\\nRow - 4x8\\nDay 3 - Legs\\nSquat - 4x6\\nDay 4 - Arms\\nCurl - 3x12\\nDay 5 - Shoulders\\nPress - 4x8\\nDay 6 - Full\\nDeadlift - 3x5' }],
       activeId: 'pS', log: { weeks: {}, sessions: {}, settings: { autoRest: false } } })); })()""")
@@ -761,13 +787,350 @@ def design_checks(browser, url, c):
     ctx.close()
 
 
+# the indexes as they were before per-week caching, run in the page, to prove
+# the cached ones give exactly the same answers
+REFERENCE = """(() => {
+  window.__refBest = function (beforeWeek) {
+    const map = {};
+    Object.keys(S.log.weeks || {}).forEach((week) => {
+      const w = S.log.weeks[week];
+      Object.keys(w).forEach((k) => {
+        if (beforeWeek && week >= beforeWeek && !runOf(k)) return;
+        const e = w[k];
+        if (!e || !logName(e)) return;
+        setIdx(e).forEach((i) => {
+          const s = e[i];
+          if (!s || !s.d || repsBad(s)) return;
+          const ww = numOf(s.w);
+          if (isNaN(ww)) return;
+          const rr = numOf(s.r);
+          const key = nn(logName(e));
+          const cur = map[key];
+          if (!cur || ww > cur.w || (ww === cur.w && (rr || 0) > (cur.r || 0)))
+            map[key] = { w: ww, r: isNaN(rr) ? null : rr, week: week };
+        });
+      });
+    });
+    return map;
+  };
+  window.__refRec = function (beforeWeek) {
+    const map = {};
+    Object.keys(S.log.weeks || {}).forEach((week) => {
+      const w = S.log.weeks[week];
+      Object.keys(w).forEach((k) => {
+        if (beforeWeek && week >= beforeWeek && !runOf(k)) return;
+        const e = w[k];
+        if (!e || !logName(e)) return;
+        const key = nn(logName(e));
+        const m = map[key] || (map[key] = { maxW: -Infinity, reps: {} });
+        setIdx(e).forEach((i) => {
+          const s2 = e[i];
+          if (!s2 || !s2.d || repsBad(s2)) return;
+          const ww = numOf(s2.w);
+          if (isNaN(ww)) return;
+          if (ww > m.maxW) m.maxW = ww;
+          const rr = numOf(s2.r);
+          if (!isNaN(rr) && (m.reps[ww] == null || rr > m.reps[ww])) m.reps[ww] = rr;
+        });
+      });
+    });
+    const man = manualPBs();
+    Object.keys(man).forEach(function (k) {
+      const m = man[k];
+      if (!m || m.hidden) return;
+      const w = numOf(m.w);
+      if (isNaN(w)) return;
+      const r = numOf(m.r);
+      const e = map[k] || (map[k] = { maxW: -Infinity, reps: {} });
+      if (w > e.maxW) e.maxW = w;
+      if (!isNaN(r) && (e.reps[w] == null || r > e.reps[w])) e.reps[w] = r;
+    });
+    return map;
+  };
+  window.__refHist = function () {
+    const map = {};
+    const cur = wkNow();
+    Object.keys(S.log.weeks || {}).forEach((week) => {
+      const w = S.log.weeks[week];
+      Object.keys(w).forEach((k) => {
+        const run = runOf(k);
+        if (week >= cur && !run) return;
+        const e = w[k];
+        if (!e || !logName(e)) return;
+        const sets = setIdx(e).map((x) => e[x]).filter((s) => s && s.d && (s.w || s.r) && !repsBad(s));
+        if (!sets.length) return;
+        const key = nn(logName(e));
+        (map[key] = map[key] || []).push({ week, sets, run });
+      });
+    });
+    Object.keys(map).forEach((k) =>
+      map[k].sort((a, b) => (a.week !== b.week ? (a.week < b.week ? 1 : -1) : a.run < b.run ? 1 : a.run > b.run ? -1 : 0)));
+    return map;
+  };
+  /* JSON turns -Infinity into null; compare with it spelled out */
+  window.__same = (a, b) => JSON.stringify(a, (k, v) => (v === -Infinity ? '-inf' : v)) ===
+                            JSON.stringify(b, (k, v) => (v === -Infinity ? '-inf' : v));
+})()"""
+
+# three years of a seven-day program, every set ticked: a heavy upper bound
+SEED_YEARS = """(() => { const dp = parsedProgram(); const weeks = S.log.weeks;
+  for (let wk = 0; wk < 156; wk++) { S.weekOff = -wk; const key = wkNow(); const w = weeks[key] = weeks[key] || {};
+    dp.days.forEach((d) => d.items.filter((x) => x.kind === 'ex').forEach((it) => {
+      const e = w[it.key] = { n: it.name };
+      for (let i = 0; i < 4; i++) e[i] = { d: true, w: String(60 + i * 2.5 + wk * 0.5).replace('.', ','), r: String(8 - (i % 3)) }; })); }
+  S.weekOff = 0; persist(); saveNow(); })()"""
+
+
+def storage_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("window.confirm = () => true")
+
+    # a log in the old single record moves in, and the old record is left alone
+    pg.evaluate("""(() => { clearTimeout(saveTimer); saveTimer = null; """ + CLEAR + """
+      localStorage.setItem('ironlog.v1', JSON.stringify({ programs: [{ id: 'pM', title: 'Move', start: '2026-10-26',
+        raw: 'Move\\nDay 1 - A\\nBench - 3x8\\nDay 2 - B\\nRow - 3x8' }], activeId: 'pM',
+        log: { weeks: { '2026-10-26': { 'pM:d0e0': { 0: { d: true, w: '82,5', r: '8' }, n: 'Bench' } },
+                        '2026-11-02': { 'pM:d1e0': { 0: { d: true, w: '70', r: '10' }, n: 'Row' } } },
+               sessions: {}, settings: { autoRest: false }, body: { '2026-11-01': '81,2' } } })); })()""")
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(700)
+    v1 = pg.evaluate("localStorage.getItem('ironlog.v1')")
+    got = pg.evaluate("""(() => { persist(); saveNow();
+      return [S.programs[0].title, S.log.weeks['2026-10-26']['pM:d0e0'][0].w, S.log.body['2026-11-01'],
+              !!localStorage.getItem('ironlog.v2'), !!localStorage.getItem('ironlog.v2.w.2026-11-02')]; })()""")
+    c.ok(got == ["Move", "82,5", "81,2", True, True], "the old single record moves into the week store (%s)" % got)
+    c.ok(pg.evaluate("localStorage.getItem('ironlog.v1')") == v1, "the old record is left exactly as it was")
+    c.ok(pg.evaluate("localStorage.getItem('ironlog.v2').slice(0, 3)") == "LZ1", "stored text is packed")
+
+    # what goes in comes back: every field, every week, in the same order
+    before = pg.evaluate("""(() => { const it = parsedProgram().days.flatMap((d) => d.items).find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '100', r: '5', d: true }, it.name); S.log.wo = { id: 'x', resume: null };
+      S.log.weeks['2026-01-05'] = { 'z:d0e0': { n: 'Ünïcode lift — test', 0: { d: true, w: '1', r: '1' } } };
+      persist(); saveNow(); })()""")
+    before = pg.evaluate(STATE)
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    after = pg.evaluate(STATE)
+    c.ok(before == after, "a reload brings back exactly what was saved (%s)" % first_diff(json.loads(before), json.loads(after)))
+
+    # a tick writes the week it changed, not the whole log
+    writes = pg.evaluate("""(() => { const seen = []; const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) { seen.push(k); return set.call(this, k, v); };
+      const it = parsedProgram().days.flatMap((d) => d.items).find((x) => x.kind === 'ex'); patch(it.key, 1, { w: '90', r: '5', d: true }, it.name);
+      saveNow(); Storage.prototype.setItem = set; return seen; })()""")
+    c.ok(len(writes) >= 1 and all(k.startswith("ironlog.v2.w.") or k == "ironlog.v2" for k in writes) and len(writes) <= 2,
+         "a tick rewrites only its own week (%s)" % writes)
+
+    # a week saved just before a crash, never listed by the root, is still found
+    pg.evaluate("""localStorage.setItem('ironlog.v2.w.2025-03-03', packText(JSON.stringify(
+      { 'q:d0e0': { n: 'Orphan', 0: { d: true, w: '5', r: '5' } } })))""")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    c.ok(pg.evaluate("!!(S.log.weeks['2025-03-03'] && S.log.weeks['2025-03-03']['q:d0e0'])"), "an unlisted week is picked up")
+
+    # a damaged week is set aside for the rescue page, the rest loads
+    pg.evaluate("localStorage.setItem('ironlog.v2.w.2025-03-03', 'LZ1999:' + 'x'.repeat(40))")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    got = pg.evaluate("""[!S.log.weeks['2025-03-03'], !!localStorage.getItem('ironlog.v2.bad.2025-03-03'),
+      !localStorage.getItem('ironlog.v2.w.2025-03-03'), !!S.log.weeks['2026-10-26'], /set aside/.test(document.body.innerText)]""")
+    c.ok(got == [True, True, True, True, True], "a damaged week is set aside and named, the rest loads (%s)" % got)
+    pg.evaluate("localStorage.removeItem('ironlog.v2.bad.2025-03-03')")
+
+    # an unreadable root: the app opens, says so, and never saves over it
+    good = pg.evaluate("localStorage.getItem('ironlog.v2')")
+    pg.evaluate("localStorage.setItem('ironlog.v2', 'LZ1999:broken')")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    got = pg.evaluate("""(() => { const it = parsedProgram().days.flatMap((d) => d.items).find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '1', r: '1', d: true }, it.name); saveNow();
+      return [appAlive === true, localStorage.getItem('ironlog.v2'), /could not be read/.test(document.body.innerText),
+              !!document.querySelector('.nag a[href="rescue.html"]')]; })()""")
+    c.ok(got == [True, "LZ1999:broken", True, True], "an unreadable store is never saved over (%s)" % (got,))
+    pg.evaluate("localStorage.setItem('ironlog.v2', %s)" % json.dumps(good))
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+
+    # full: the frozen old record goes first, and the save then lands
+    got = pg.evaluate("""(() => { localStorage.setItem('ironlog.v1', '{"programs":[]}');
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k.indexOf('ironlog.v2') === 0 && localStorage.getItem('ironlog.v1') != null)
+          throw new DOMException('full', 'QuotaExceededError');
+        return set.call(this, k, v); };
+      const it = parsedProgram().days.flatMap((d) => d.items).find((x) => x.kind === 'ex'); patch(it.key, 2, { w: '77', r: '7', d: true }, it.name);
+      saveNow(); Storage.prototype.setItem = set;
+      return [localStorage.getItem('ironlog.v1'), unpackText(localStorage.getItem('ironlog.v2.w.' + wkNow())).indexOf('"77"') > 0]; })()""")
+    c.ok(got == [None, True], "when full, the old record is dropped and the save lands (%s)" % got)
+
+    # Settings says how much room is used
+    pg.evaluate("S.tab = 'profile'; S.page = 'settings'; render()")
+    c.ok(re.search(r"Using (under 0\.1|\d+\.\d) of about 5 MB", pg.evaluate("document.getElementById('app').textContent") or ""),
+         "Settings shows the room used")
+    c.ok(errs == [], "no page errors in the storage checks (%s)" % errs[:2])
+    ctx.close()
+
+
+def undo_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("window.confirm = () => true")
+    snap = pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '123', r: '4', d: true }, it.name); persist(); saveNow(); })()""")
+    # as the app sees it after an ordinary reload, which fills in empty defaults
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    pg.evaluate("window.confirm = () => true")
+    snap = pg.evaluate(STATE)
+    # restore a backup, then undo it
+    ok = pg.evaluate("""restoreBackup(JSON.stringify({ programs: [{ id: 'pR', title: 'Restored', raw: 'Restored\\nMonday - A\\nCurl - 3x10' }],
+      activeId: 'pR', log: { weeks: {}, sessions: {}, settings: {} } }))""")
+    pg.wait_for_timeout(400)
+    c.ok(ok and pg.evaluate("S.programs[0].title") == "Restored", "a backup restores")
+    pg.evaluate("S.tab = 'profile'; S.page = 'settings'; render()")
+    c.ok(pg.locator("[data-act=undo-big]").count() == 1, "Settings offers to undo the restore")
+    pg.click("[data-act=undo-big]"); pg.wait_for_load_state("load"); pg.wait_for_timeout(800)
+    got = pg.evaluate(STATE)
+    c.ok(got == snap, "undo puts back exactly what was there before the restore (%s)" % first_diff(json.loads(snap), json.loads(got)))
+    c.ok(pg.evaluate("undoInfo() === null"), "the undo copy is used up")
+
+    # delete a program, bring it back
+    pg.evaluate("window.confirm = () => true")
+    n0 = pg.evaluate("S.programs.length")
+    pg.evaluate("""(() => { S.programs.push({ id: 'pX', title: 'Extra', raw: 'Extra\\nMonday - A\\nCurl - 3x10' }); persist(); saveNow();
+      S.tab = 'library'; S.pmenu = 'pX'; render(); })()""")
+    pg.click('.pmenu [data-act=del-prog][data-id=pX]'); pg.wait_for_timeout(400)
+    c.ok(pg.evaluate("S.programs.length") == n0, "the program is deleted")
+    c.ok((pg.evaluate("undoInfo()") or {}).get("label") == 'Bring back "Extra"', "the undo is named for it")
+    pg.evaluate("takeBigUndo()"); pg.wait_for_load_state("load"); pg.wait_for_timeout(800)
+    c.ok(pg.evaluate("S.programs.some((p) => p.id === 'pX')"), "undo brings the program back")
+
+    # kg -> lb, undone
+    pg.evaluate("window.confirm = () => true")
+    w0 = pg.evaluate("JSON.stringify(S.log.weeks)")
+    pg.evaluate("S.tab = 'profile'; S.page = 'settings'; render()")
+    pg.click("[data-act=unit][data-u=lb]"); pg.wait_for_timeout(400)
+    c.ok(pg.evaluate("unit()") == "lb" and pg.evaluate("JSON.stringify(S.log.weeks)") != w0, "converted to lb")
+    pg.evaluate("takeBigUndo()"); pg.wait_for_load_state("load"); pg.wait_for_timeout(800)
+    c.ok(pg.evaluate("unit()") == "kg" and pg.evaluate("JSON.stringify(S.log.weeks)") == w0, "undo puts every weight back in kg")
+
+    # kept for 7 days only
+    pg.evaluate("keepUndo('tested', 'Undo the test'); const m = JSON.parse(localStorage.getItem(UNDO_META)); m.at -= 8 * 86400000; localStorage.setItem(UNDO_META, JSON.stringify(m))")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(700)
+    c.ok(pg.evaluate("undoInfo() === null && localStorage.getItem(UNDO) === null"), "an undo copy older than 7 days is dropped")
+    c.ok(errs == [], "no page errors in the undo checks (%s)" % errs[:2])
+    ctx.close()
+
+
+def link_and_rescue_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    # a program survives the trip through a link, accents and all
+    got = pg.evaluate("""(() => { const p = { title: 'Pëak — Week', raw: 'Pëak — Week\\nMonday – Push\\nBench Press – 4×8\\n' };
+      const u = progLink(p); const r = readProgLink(u);
+      return [u.indexOf('#p=') > 0, !!r && r.r === p.raw && r.t === p.title, readProgLink('nothing here') === null,
+              readProgLink(u.slice(0, -6) + '!!!!!!') === null]; })()""")
+    c.ok(got == [True, True, True, True], "program links carry the text exactly and reject junk (%s)" % got)
+    link = pg.evaluate("progLink({ title: 'Linked', raw: 'Linked\\nMonday - Push\\nBench - 3x8\\nTuesday - Pull\\nRow - 3x8' })")
+    pg.goto("about:blank")
+    pg.goto(url + "#p=" + link.split("#p=")[1], wait_until="load"); pg.wait_for_timeout(800)
+    got = pg.evaluate("[S.editing, S.draft && S.draft.text.split('\\n')[0], location.hash]")
+    c.ok(got == ["new", "Linked", ""], "opening a link puts the program in the editor and clears the address (%s)" % got)
+    pg.evaluate("S.editing = 'new'; S.draft = { text: '', start: defaultStart() }; render()")
+    ta = pg.locator("textarea[data-in=paste-text]")
+    ta.fill("Here you go: " + link); ta.dispatch_event("input"); pg.wait_for_timeout(200)
+    c.ok(pg.evaluate("S.draft.text.split('\\n')[0]") == "Linked", "pasting a link fills in the program it carries")
+    pg.evaluate("S.editing = null; render()")
+
+    # a lift's PB sheet lists its recent weeks, newest first
+    got = pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      S.weekOff = -1; patch(it.key, 0, { w: '82,5', r: '6', d: true }, it.name); S.weekOff = 0;
+      patch(it.key, 0, { w: '85', r: '5', d: true }, it.name); patch(it.key, 1, { w: '85', r: '4', d: true }, it.name);
+      const r = liftRecent(nn(it.name), 5).map((x) => x.sets.join(' / '));
+      S.sheet = { type: 'pb', key: nn(it.name), name: it.name, w: '', r: '', isNew: false, cat: 'other', catAuto: true };
+      render(); const shown = /Recent weeks/.test(document.getElementById('app').textContent);
+      S.sheet = null; render(); return [r, shown]; })()""")
+    c.ok(got[0][:2] == ["85 × 5 / 85 × 4", "82,5 × 6"] and got[1], "PB sheet lists recent weeks as logged (%s)" % got)
+
+    # the rescue page reads the packed store and hands back a backup Restore takes
+    pg.evaluate("persist(); saveNow()")
+    app = pg.evaluate("JSON.stringify({ p: S.programs, w: S.log.weeks, b: S.log.body || {} })")
+    rescue = url.rsplit("/", 1)[0] + "/rescue.html"
+    try:
+        import urllib.request
+        urllib.request.urlopen(rescue)
+    except Exception:  # testing src/WorkoutApp.html: the page lives in the repo root
+        here = os.path.join(TOOLS, "..", "rescue.html")
+        ctx.route("**/rescue.html", lambda route: route.fulfill(path=here, content_type="text/html"))
+    pg.goto(rescue, wait_until="load"); pg.wait_for_timeout(300)
+    text = pg.input_value("#out")
+    try:
+        d = json.loads(text)
+        same = json.dumps({"p": d["programs"], "w": d["log"]["weeks"], "b": d["log"].get("body", {})}, separators=(",", ":"), ensure_ascii=False)
+    except Exception as e:
+        d, same = None, "unreadable: %s" % e
+    c.ok(d is not None and json.loads(same) == json.loads(app), "the rescue page reads back everything the app stored")
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(700)
+    pg.evaluate("window.confirm = () => true")
+    c.ok(pg.evaluate("restoreBackup", text), "what the rescue page gives back restores")
+    c.ok(errs == [], "no page errors in the link and rescue checks (%s)" % errs[:2])
+    ctx.close()
+
+
+def cache_checks(browser, url, c):
+    # the cached indexes agree with the originals through a run of edits
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate(REFERENCE)
+    bad = pg.evaluate("""(() => { let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const days = parsedProgram().days; const fails = [];
+      for (let step = 0; step < 300; step++) {
+        S.weekOff = -Math.floor(rnd() * 6);
+        const d = days[Math.floor(rnd() * days.length)]; const exs = d.items.filter((x) => x.kind === 'ex');
+        if (!exs.length) continue;
+        const it = exs[Math.floor(rnd() * exs.length)];
+        const r = rnd();
+        const v = r < 0.6 ? { w: String(40 + Math.floor(rnd() * 80)), r: String(1 + Math.floor(rnd() * 12)), d: true }
+                : r < 0.8 ? { w: '', r: '', d: false } : { w: 'x', r: '0', d: true };
+        patch(it.key, Math.floor(rnd() * 4), v, it.name);
+        if (rnd() < 0.1) { const m = manualPBs(); m[nn(it.name)] = { name: it.name, w: String(200 + step), r: '1' }; persist(); }
+        if (rnd() < 0.05) S.log = JSON.parse(JSON.stringify(S.log));
+        const wk = wkNow(); S.weekOff = 0;
+        const checks = [['best', bestIndex(null), __refBest(null)], ['best<', bestIndex(wk), __refBest(wk)],
+          ['rec', recordIndex(null), __refRec(null)], ['rec<', recordIndex(wkNow()), __refRec(wkNow())],
+          ['hist', historyIndex(), __refHist()]];
+        checks.forEach((x) => { if (!__same(x[1], x[2])) fails.push(step + ':' + x[0]); });
+        if (fails.length > 3) break;
+      }
+      return fails; })()""")
+    c.ok(bad == [], "cached PB and history indexes match the originals over 300 edits (%s)" % bad[:4])
+    c.ok(errs == [], "no page errors in the cache checks (%s)" % errs[:2])
+    ctx.close()
+
+
+# per-engine ceiling for one tick (save, PB check, full redraw) with three
+# years logged; CI runners are slower than a laptop, so this is generous
+TICK_BUDGET_MS = {"chromium": 150, "webkit": 250}  # measured 52 / 72 ms on a laptop; ~300 before caching
+
+
+def scale_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate(SEED_YEARS)
+    stored = pg.evaluate("storageBytes()")
+    raw = pg.evaluate("JSON.stringify({ programs: S.programs, log: S.log }).length * 2")
+    c.ok(stored < raw / 4 and stored < 1.5 * 1048576,
+         "three years of logs pack small (%d KB stored, %d KB unpacked)" % (stored // 1024, raw // 1024))
+    before = pg.evaluate("JSON.stringify(S.log.weeks)")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(1500)
+    c.ok(pg.evaluate("JSON.stringify(S.log.weeks)") == before, "three years come back intact after a reload")
+    ms = pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex'); const t = [];
+      for (let i = 0; i < 7; i++) { const a = performance.now();
+        patch(it.key, i % 4, { w: String(100 + i), r: '5', d: true }, it.name); render(); saveNow();
+        t.push(performance.now() - a); }
+      t.sort((a, b) => a - b); return Math.round(t[3]); })()""")
+    budget = TICK_BUDGET_MS.get(c.engine, 200)
+    c.ok(ms <= budget, "a tick with three years logged takes %d ms (budget %d)" % (ms, budget))
+    c.ok(errs == [], "no page errors at scale (%s)" % errs[:2])
+    ctx.close()
+
+
 def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check

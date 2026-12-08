@@ -30,6 +30,8 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings â
 5. Service worker is stale-while-revalidate for the page: the phone opens the stored copy instantly and fetches a fresh one behind it. A new build is applied automatically if found in the first 3 s after launch, otherwise offered as a reload button. Only builds newer than the running one are offered (`buildNewer`). Non-page files are network-first.
 6. Data lives in localStorage on the device. Any change to stored data shapes or name keys (`nn()` versioning) needs a one-time migration; never touch logged sets.
 7. `persist()` is debounced 300 ms and flushed on pagehide/hidden (`saveNow`). Tests that seed localStorage and reload must let a pending save land first.
+8. Storage layout (from 2026.12.08.3): `ironlog.v2` root (programs, settings, sessions, everything but weeks) + one `ironlog.v2.w.<week>` key per week, each packed with `packText`/`unpackText` (LZW, "LZ1<len>:" prefix; plain JSON also accepted). A save writes only keys whose JSON changed. `ironlog.v1` is the pre-migration single record, left frozen so a rollback build still finds a log; dropped only when storage is full. Unreadable weeks move to `ironlog.v2.bad.<week>`; an unreadable root blocks all saves. `ironlog.undo` + `.meta` hold the 7-day undo copy for restore / unit conversion / program delete. `rescue.html` carries its own copy of `lzUnpack`/`unpackText` â€” change both together.
+9. PB/history indexes (`bestIndex`, `recordIndex`, `historyIndex`) are built from per-week parts cached by week JSON (`weekPart`); `forgetWeekText()` runs in `render`, `patch` and `persist`. `regress.py` cache_checks compares them against the original implementations.
 
 ## Product rules (from Dylan)
 

@@ -57,32 +57,160 @@ It does not need the app to be working.</p>
     stats.appendChild(d);
   };
 
-  let raw = null;
+  /* the reader from the app (lzUnpack), copied so this page needs nothing else */
+  function lzBits(n) {
+    let b = 1;
+    while (1 << b <= n) b++;
+    return b;
+  }
+  function lzUnpack(t) {
+    t = String(t);
+    let pos = 0;
+    let buf = 0;
+    let nb = 0;
+    const get = function (w) {
+      let v = 0;
+      for (let i = 0; i < w; i++) {
+        if (!nb) {
+          if (pos >= t.length) throw new Error("packed text ends early");
+          buf = t.charCodeAt(pos++) - 32;
+          if (buf < 0 || buf > 32767) throw new Error("packed text is damaged");
+          nb = 15;
+        }
+        nb--;
+        v = (v << 1) | ((buf >> nb) & 1);
+      }
+      return v;
+    };
+    const dict = [null, null, null];
+    const out = [];
+    let prev = null;
+    for (;;) {
+      const code = get(lzBits(prev === null ? dict.length : dict.length + 1));
+      if (code === 2) break;
+      let entry;
+      if (code < 2) {
+        entry = String.fromCharCode(get(code ? 16 : 8));
+        if (prev !== null) dict.push(prev + entry);
+        dict.push(entry);
+      } else {
+        if (code < dict.length) entry = dict[code];
+        else if (code === dict.length && prev !== null) entry = prev + prev.charAt(0);
+        else throw new Error("packed text is damaged");
+        if (prev !== null) dict.push(prev + entry.charAt(0));
+      }
+      out.push(entry);
+      prev = entry;
+    }
+    return out.join("");
+  }
+  function unpackText(t) {
+    if (t.slice(0, 3) !== "LZ1") return t;
+    const c = t.indexOf(":");
+    const s = lzUnpack(t.slice(c + 1));
+    if (c < 4 || s.length !== +t.slice(3, c)) throw new Error("stored data is damaged");
+    return s;
+  }
+  const read = function (k) {
+    try {
+      return localStorage.getItem(k);
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const keys = [];
   try {
-    raw = localStorage.getItem("ironlog.v1");
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf("ironlog") === 0) keys.push(k);
+    }
   } catch (e) {
     line("Storage", "blocked by the browser");
   }
 
-  if (!raw) {
+  if (!keys.length) {
     line("Iron Log data", "none found here");
     out.value = "";
-    document.querySelector(".warn") || null;
     return;
   }
 
-  out.value = raw;
-  line("Raw size", Math.round(raw.length / 1024) + " KB");
+  /* Builds from 2026.12.08.3 keep one packed key per week (ironlog.v2.w.*)
+     plus a root (ironlog.v2); earlier ones kept everything in ironlog.v1. */
+  let d = null;
+  let form = "";
+  const unreadable = [];
+  const root = read("ironlog.v2");
+  if (root != null) {
+    try {
+      const r = JSON.parse(unpackText(root));
+      const order = (r.weeks || []).slice();
+      keys.forEach(function (k) {
+        if (k.indexOf("ironlog.v2.w.") === 0 && order.indexOf(k.slice(13)) < 0) order.push(k.slice(13));
+      });
+      const weeks = {};
+      order.forEach(function (wk) {
+        const t = read("ironlog.v2.w." + wk);
+        if (t == null) return;
+        try {
+          weeks[wk] = JSON.parse(unpackText(t));
+        } catch (e) {
+          unreadable.push("ironlog.v2.w." + wk);
+        }
+      });
+      d = { app: "ironlog", version: 1, exported: new Date().toISOString(),
+        programs: r.programs, activeId: r.activeId, log: Object.assign({}, r.log || {}, { weeks: weeks }) };
+      form = "packed, one key per week";
+    } catch (e) {
+      unreadable.push("ironlog.v2");
+    }
+  }
+  if (!d) {
+    try {
+      const v1 = read("ironlog.v1");
+      if (v1) {
+        d = JSON.parse(v1);
+        form = root != null ? "older single record (the newer store could not be read)" : "single record";
+      }
+    } catch (e) {}
+  }
+  keys.forEach(function (k) {
+    if (k.indexOf("ironlog.v2.bad.") === 0) unreadable.push(k);
+  });
 
-  try {
-    const d = JSON.parse(raw);
+  /* Readable: a normal backup, which Restore from a backup takes as it is.
+     Anything unreadable rides along untouched under "rescue", so nothing is lost. */
+  const rescue = {};
+  unreadable.forEach(function (k) {
+    rescue[k] = read(k);
+  });
+  if (d) {
+    if (unreadable.length) d.rescue = rescue;
+    out.value = JSON.stringify(d, null, 2);
+  } else {
+    const all = {};
+    keys.forEach(function (k) {
+      all[k] = read(k);
+    });
+    out.value = JSON.stringify({ app: "ironlog-rescue", stored: all });
+  }
+
+  let used = 0;
+  keys.forEach(function (k) {
+    used += (k.length + (read(k) || "").length) * 2;
+  });
+  line("Room used", Math.round(used / 1024) + " KB of about 5 MB");
+  if (form) line("Stored as", form);
+  if (unreadable.length) line("Could not be read", unreadable.length + " (kept as-is in the text above)");
+
+  if (d) {
     const weeks = (d.log && d.log.weeks) || {};
     const wk = Object.keys(weeks).sort();
     let sets = 0, ex = 0;
     wk.forEach(function (k) {
-      Object.keys(weeks[k]).forEach(function (s) {
+      Object.keys(weeks[k] || {}).forEach(function (s) {
         ex++;
-        Object.keys(weeks[k][s]).forEach(function (i) {
+        Object.keys(weeks[k][s] || {}).forEach(function (i) {
           if (/^\d+$/.test(i) && weeks[k][s][i] && weeks[k][s][i].d) sets++;
         });
       });
@@ -97,7 +225,7 @@ It does not need the app to be working.</p>
     }
     line("Body weight entries", Object.keys((d.log && d.log.body) || {}).length);
     line("Hand-entered bests", Object.keys((d.log && d.log.pbs) || {}).length);
-  } catch (e) {
+  } else {
     line("Contents", "could not be read, but the raw text above is intact");
   }
 
