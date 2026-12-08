@@ -1124,13 +1124,174 @@ def scale_checks(browser, url, c):
     ctx.close()
 
 
+
+XP_UNIT = r"""(() => {
+  const out = {};
+  out.lv = [levelOf(0).level, levelOf(1049).level, levelOf(1050).level, levelOf(1050 + 1099).level, levelOf(1050 + 1100).level];
+  out.st = [1, 3, 4, 10, 46, 54, 55, 58].map((L) => { const s = stageOf(L); return [s.raw, s.rank, s.div, s.prestige]; });
+  out.names = [stageName(stageOf(1)), stageName(stageOf(19)), stageName(stageOf(54)), stageName(stageOf(58))];
+  out.toNext = xpToNextStage(Object.assign(levelOf(0), { st: stageOf(1) }));
+  const dp = parsedProgram(), pid = activeProgram().id;
+  const exDays = dp.days.filter((d) => d.items.some((x) => x.kind === 'ex'));
+  const day = exDays[0], ex = day.items.filter((x) => x.kind === 'ex');
+  const k0 = pid + ':' + day.id + 'e0', k1 = pid + ':' + day.id + 'e1', sk = pid + ':' + day.id;
+  const lift = ex[0].name;
+  const put = (wk, key, name, sets) => { const e = { n: name };
+    sets.forEach((s, i) => (e[i] = Object.assign({ d: true }, s))); (S.log.weeks[wk] = S.log.weeks[wk] || {})[key] = e; };
+  const W = [wkKey(-5), wkKey(-4), wkKey(-3), wkKey(-2), wkKey(-1)];
+  S.log.weeks = {}; S.log.sessions = {}; S.log.pbs = {};
+  put(W[0], k0, lift, [{ w: '100', r: '5' }, { w: '100', r: '5', d: false }, { w: '', r: '5' }]);   // first time: 1 set, no PB
+  put(W[1], k0, lift, [{ w: '100', r: '6' }]);                       // rep PB
+  put(W[2], k0, lift, [{ w: '105', r: '3' }]);                       // weight PB
+  put(W[3], k0, lift, [{ w: '90', r: '10' }]);                       // nothing
+  put(W[4], k0, lift, Array.from({ length: 45 }, () => ({ w: '20', r: '5' })));  // capped at 40
+  forgetWeekText();
+  const g = (wk) => { const p = progressState(); const x = p.per[wk + '|' + sk]; return x ? [x.sets, x.pbs.map((b) => b.kind).join(''), x.xp, x.capped] : null; };
+  out.weeks = W.map(g);
+  manualPBs()[nn(lift)] = { w: '500', r: '1' }; forgetWeekText();
+  out.manual = progressState().xp;
+  (S.log.sessions[W[3]] = {})[sk] = { at: W[3] + 'T10:00:00Z', sets: 1, volume: 900 };
+  out.session = g(W[3]);
+  // every training day of the program logged in one week
+  const n = trainingDays(activeProgram());
+  out.ndays = [n, exDays.length];
+  const WB = wkKey(-6); S.log.sessions[WB] = {};
+  exDays.forEach((d, i) => (S.log.sessions[WB][pid + ':' + d.id] = { at: WB + 'T0' + (i % 10) + ':00:00Z', sets: 0, volume: 0 }));
+  const pw = progressState();
+  out.week = exDays.map((d) => !!(pw.per[WB + '|' + pid + ':' + d.id] || {}).week);
+  delete S.log.sessions[WB][pid + ':' + exDays[1].id];
+  const pw2 = progressState();
+  out.weekMissing = exDays.some((d) => !!(pw2.per[WB + '|' + pid + ':' + d.id] || {}).week);
+  out.total = progressState().xp;
+  return out;
+})()"""
+
+XP_FLOW = r"""(() => {
+  const out = {};
+  const pid = activeProgram().id, day = parsedProgram().days.find((d) => d.items.some((x) => x.kind === 'ex'));
+  const it = day.items.find((x) => x.kind === 'ex');
+  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen;
+  forgetWeekText();
+  S.sheet = null; checkStageUp();
+  out.quiet = [S.sheet, settings().xpSeen];                      // nothing logged: no reveal, set silently
+  delete S.log.settings.xpSeen;
+  const wk = wkKey(-1);
+  S.log.weeks[wk] = {}; S.log.sessions[wk] = {};
+  for (let i = 0; i < 80; i++) {                                  // 80 full days: enough XP to pass a rank
+    const dk = pid + ':run2026010' + (i % 9 + 1) + ':d' + (100 + i);
+    const e = { n: it.name };
+    for (let j = 0; j < 40; j++) e[j] = { w: '50', r: '5', d: true };
+    S.log.weeks[wk][dk + 'e0'] = e;
+    S.log.sessions[wk][dk] = { at: wk + 'T10:00:00Z', sets: 40 };
+  }
+  forgetWeekText();
+  S.sheet = null; checkStageUp();
+  out.reveal = [S.sheet && S.sheet.type, settings().xpSeen === progressState().st.raw];
+  S.sheet = null; checkStageUp();
+  out.once = S.sheet;
+  const raw = progressState().st.raw;
+  setSetting({ xpSeen: raw - 1 }); checkStageUp();
+  out.stage = [S.sheet && S.sheet.type, settings().xpSeen];
+  S.sheet = null; setSetting({ xpSeen: 0 }); checkStageUp();
+  out.rank = S.sheet && S.sheet.type;
+  render();
+  out.rankHtml = !!document.querySelector('.rankup .emb');
+  S.sheet = null; setSetting({ xpSeen: raw + 4 }); checkStageUp();
+  out.down = [S.sheet, settings().xpSeen === raw];                // sets deleted: follows down, no sheet
+  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen; forgetWeekText();
+  (S.log.sessions[wk] = {})[pid + ':' + day.id] = { at: wk + 'T10:00:00Z', sets: 1 };
+  S.sheet = null; checkStageUp(true);
+  out.first = S.sheet;                                            // a brand-new user's first session: no reveal
+  out.raw = raw;
+  return out;
+})()"""
+
+
+def xp_checks(browser, url, c):
+    # Levels and ranks are worked out from the log: check each XP rule on a
+    # hand-built log, then the once-only celebration flow and the screens.
+    ctx, pg, errs = fresh(browser, url)
+    u = pg.evaluate(XP_UNIT)
+    c.ok(u["lv"] == [1, 1, 2, 2, 3], "xp: level boundaries (cost 1000 + 50L) %s" % (u["lv"],))
+    c.ok(u["st"] == [[0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 1, 0], [3, 1, 0, 0], [15, 5, 0, 0], [17, 5, 2, 0], [18, 5, 2, 1], [19, 5, 2, 2]],
+         "xp: stage every 3 levels, prestige past Meteorite III %s" % (u["st"],))
+    c.ok(u["names"] == ["Ore I", "Wrought I", "Meteorite III", "Meteorite III \u26052"], "xp: stage names %s" % (u["names"],))
+    c.ok(u["toNext"] == 1050 + 1100 + 1150, "xp: XP to next stage from zero %s" % (u["toNext"],))
+    w = u["weeks"]
+    c.ok(w[0] == [1, "", 10, False], "xp: first time a lift is logged sets the bar, unticked/blank sets earn nothing %s" % (w[0],))
+    c.ok(w[1] == [1, "r", 60, False], "xp: more reps at the record weight is a rep PB %s" % (w[1],))
+    c.ok(w[2] == [1, "w", 110, False], "xp: heavier than ever is a weight PB %s" % (w[2],))
+    c.ok(w[3] == [1, "", 10, False], "xp: a lighter set is no PB %s" % (w[3],))
+    c.ok(w[4] == [40, "", 400, True], "xp: sets capped at 40 a day %s" % (w[4],))
+    c.ok(u["manual"] == 590, "xp: hand-entered PBs earn nothing %s" % (u["manual"],))
+    c.ok(u["session"] == [1, "", 60, False], "xp: a logged session adds 50 %s" % (u["session"],))
+    c.ok(u["ndays"][0] == u["ndays"][1] and u["ndays"][0] >= 2, "xp: training days of the program %s" % (u["ndays"],))
+    c.ok(u["week"].count(True) == 1 and u["week"][-1], "xp: whole program week bonus lands once, on the last day %s" % (u["week"],))
+    c.ok(not u["weekMissing"], "xp: no week bonus with a day missing")
+    f = pg.evaluate(XP_FLOW)
+    c.ok(f["quiet"][0] is None and f["quiet"][1] == 0, "xp: empty log gets no reveal %s" % (f["quiet"],))
+    c.ok(f["reveal"] == ["reveal", True], "xp: a log from before levels gets the reveal once %s" % (f["reveal"],))
+    c.ok(f["once"] is None, "xp: the reveal is not shown twice")
+    c.ok(f["raw"] >= 4, "xp: flow seed passes a rank (stage %s)" % f["raw"])
+    c.ok(f["raw"] % 3 != 0, "xp: flow seed lands mid-rank (stage %s)" % f["raw"])
+    c.ok(f["stage"] == ["stageup" if f["raw"] % 3 else "rankup", f["raw"]], "xp: a new division shows the stage-up sheet %s" % (f["stage"],))
+    c.ok(f["rank"] == "rankup" and f["rankHtml"], "xp: a new rank shows the rank-up screen")
+    c.ok(f["first"] is None, "xp: a first-ever session gets no reveal")
+    c.ok(f["down"] == [None, True], "xp: after sets are deleted the level drops quietly %s" % (f["down"],))
+    # screens: Profile card, Progress page, summary XP, all without errors
+    pg.evaluate("S.sheet = null; S.tab = 'profile'; S.page = null; render()")
+    c.ok(pg.locator(".rankcard .emb").count() == 1, "xp: rank card on Profile")
+    pg.locator(".rankcard").click()
+    pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("S.page") == "progress" and pg.locator(".road-row").count() == 6, "xp: rank card opens Progress with the road")
+    pg.evaluate("""(() => { S.tab = 'train'; S.page = null; const it = currentDay().items.find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '999', r: '5', d: true }, it.name); S.sheet = { type: 'summary', dateLabel: currentDateLabel() }; render(); })()""")
+    c.ok("XP" in (pg.locator(".sumxp").inner_text() if pg.locator(".sumxp").count() else ""), "xp: summary shows what logging brings")
+    pg.locator("[data-act=log-session]").click()
+    pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("S.sheet === null || ['stageup', 'rankup'].includes(S.sheet.type)"), "xp: logging closes the summary or celebrates")
+    c.ok(not errs, "xp: no page errors %s" % errs[:2])
+    ctx.close()
+
+
+def layout_checks(browser, url, c):
+    # Profile, Settings and Style as grouped in 2026.12.09.1
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("S.tab = 'profile'; S.page = null; render()")
+    c.ok(pg.locator(".tgrid .tile").count() == 4 and pg.locator(".glist [data-p=settings]").count() == 1,
+         "profile: four training tiles, Style and Settings in the app list")
+    c.ok(pg.locator(".rk-stat").count() == 3, "profile: sessions, this week and PBs sit in the rank card")
+    c.ok(pg.locator(".bkdue").count() == 0, "profile: no backup prompt with nothing logged")
+    pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '50', r: '5', d: true }, it.name); render(); })()""")
+    c.ok(pg.locator(".bkdue").count() == 1, "profile: backup prompt once there is a log and no backup")
+    pg.evaluate("markBackedUp(); render()")
+    c.ok(pg.locator(".bkdue").count() == 0, "profile: backup prompt gone after a backup")
+    pg.evaluate("S.page = 'settings'; setSetting({ autoRest: false }); render()")
+    c.ok(pg.locator("[data-act=restsec]").count() == 0, "settings: rest lengths hidden while the timer is off")
+    pg.click("[data-act=autorest]"); pg.wait_for_timeout(100)
+    c.ok(pg.locator("[data-act=restsec]").count() == 4, "settings: rest lengths shown once it is on")
+    c.ok(pg.locator(".warn").count() == 0, "settings: the storage warning goes after the first backup")
+    c.ok(pg.locator("#offline-state").count() == 1 and pg.locator("[data-act=refresh-app]").count() == 1, "settings: version and update row")
+    pg.evaluate("setSetting({ theme: 'ember' }); S.page = 'style'; S.styleTab = null; render()")
+    c.ok(pg.locator(".sw").count() == 12 and pg.locator(".custom").count() == 0, "style: opens on themes, one set at a time")
+    pg.click("[data-act=style-tab][data-k=pal]"); pg.wait_for_timeout(100)
+    c.ok(pg.locator(".sw.fx").count() == 13, "style: palettes tab")
+    pg.click("[data-act=style-tab][data-k=custom]"); pg.wait_for_timeout(100)
+    c.ok(pg.locator(".custom .cdot").count() > 0 and pg.locator(".stprev").count() == 1, "style: custom tab, preview on top")
+    pg.evaluate("setSetting({ theme: 'p_silent' }); S.page = null; render(); S.page = 'style'; S.styleTab = null; render()")
+    c.ok(pg.locator(".sw.fx.on").count() == 1, "style: opens on the palettes tab when a palette is picked")
+    c.ok(not errs, "layout: no page errors %s" % errs[:2])
+    ctx.close()
+
+
 def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check

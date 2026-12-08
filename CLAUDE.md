@@ -33,6 +33,8 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings â
 8. Storage layout (from 2026.12.08.3): `ironlog.v2` root (programs, settings, sessions, everything but weeks) + one `ironlog.v2.w.<week>` key per week, each packed with `packText`/`unpackText` (LZW, "LZ1<len>:" prefix; plain JSON also accepted). A save writes only keys whose JSON changed. `ironlog.v1` is the pre-migration single record, left frozen so a rollback build still finds a log; dropped only when storage is full. Unreadable weeks move to `ironlog.v2.bad.<week>`; an unreadable root blocks all saves. `ironlog.undo` + `.meta` hold the 7-day undo copy for restore / unit conversion / program delete. `rescue.html` carries its own copy of `lzUnpack`/`unpackText` â€” change both together.
 9. PB/history indexes (`bestIndex`, `recordIndex`, `historyIndex`) are built from per-week parts cached by week JSON (`weekPart`); `forgetWeekText()` runs in `render`, `patch` and `persist`. `regress.py` cache_checks compares them against the original implementations.
 
+10. Levels & ranks (from 2026.12.09.1, "The Forge"): XP is computed from the log by `progressState()` (cached per week via `weekPart('xp', ...)`) and never stored, so edits move the level both ways. Only `settings().xpSeen` (last stage celebrated) is saved. XP rules live in `XP`; level cost 1000 + 50L; a stage every 3 levels, 18 stages over 6 `RANKS`, prestige stars after. Hand-entered PBs earn nothing. `regress.py` xp_checks pins the rules.
+
 ## Product rules (from Dylan)
 
 - UI changes only unless he asks: don't change functionality or interactions without flagging and asking first.
