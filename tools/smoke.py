@@ -126,6 +126,13 @@ def boot_check(filename, port):
     return failures, errors
 
 
+def annotate(msg):
+    """On GitHub, also raise each failure as an annotation: they show on the
+    run page without opening the log, which needs a sign-in."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::error::" + msg[:500].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: smoke.py <file>")
@@ -138,6 +145,7 @@ def main():
         print("Structural checks failed:")
         for p in problems:
             print("  - " + p)
+            annotate(p)
         sys.exit(1)
     print("Structural checks passed.")
 
@@ -151,6 +159,7 @@ def main():
         print("Smoke test FAILED - not publishing:")
         for f in failures:
             print("  - " + f[:500])
+            annotate(f)
         sys.exit(1)
 
     print("Smoke test passed: app boots, renders, parses a program, and survives a reload.")
@@ -165,6 +174,7 @@ def main():
         print("Regression checks FAILED (%d passed, %d failed) - not publishing:" % (res.passed, len(res.failed)))
         for f in res.failed:
             print("  - " + f[:300])
+            annotate(f)
         sys.exit(1)
     print("Regression checks passed: %d checks." % res.passed)
     return 0

@@ -491,9 +491,18 @@ def sw_checks(browser, url, c):
     root = tempfile.mkdtemp(prefix="ironlog-sw-")
     open(root + "/sw.js", "wb").write(swjs)
 
+    import os, time
+    served = [int(time.time()) - 3600]
+
     def serve(stamp, cut=False):
         data = page.replace(cur, ('<meta name="build" content="%s"' % stamp).encode())
-        open(root + "/" + name, "wb").write(data[: len(data) // 2] if cut else data)
+        path = root + "/" + name
+        open(path, "wb").write(data[: len(data) // 2] if cut else data)
+        # the test server dates files to the second and answers "not modified"
+        # to anything no newer, so a swap inside one second would go unseen;
+        # give every build its own, later, modification time
+        served[0] += 10
+        os.utime(path, (served[0], served[0]))
 
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(s, *a, **k):
@@ -513,44 +522,62 @@ def sw_checks(browser, url, c):
       const r = await c.match(location.href.split('?')[0]); if (!r) return null;
       return (/<meta name="build" content="([^"]+)"/.exec(await r.text()) || [])[1] || null; }"""
 
+    def until(js, want, secs=15):
+        # poll rather than sleep: a CI runner is slower than a laptop
+        got = None
+        for _ in range(int(secs * 5)):
+            got = pg.evaluate(js)
+            if got == want:
+                break
+            pg.wait_for_timeout(200)
+        return got
+
     ctx = browser.new_context()
     pg = ctx.new_page()
+    # count as touched from the first moment, so a newer build found early is
+    # offered rather than auto-applied mid-check
+    pg.add_init_script("document.addEventListener('DOMContentLoaded', () => window.dispatchEvent(new KeyboardEvent('keydown')))")
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("dialog", lambda d: d.dismiss())
     try:
         serve("2026.12.08.1")
-        pg.goto(u, wait_until="load"); pg.wait_for_timeout(600)
+        pg.goto(u, wait_until="load")
         pg.evaluate("navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)")
-        pg.goto(u + "?fbclid=abc", wait_until="load"); pg.wait_for_timeout(1200)
+        pg.goto(u + "?fbclid=abc", wait_until="load")
+        until(KEYS, ["/" + name])
         c.ok(pg.evaluate("!!navigator.serviceWorker.controller"), "sw: the worker controls the page")
         keys = pg.evaluate(KEYS)
         c.ok(keys == ["/" + name], "sw: page stored once, without its query (%s)" % keys)
 
         # a newer build is stored behind the open page and offered
         serve("2026.12.08.10")
-        pg.reload(wait_until="load"); pg.evaluate("touchedYet = true"); pg.wait_for_timeout(1500)
+        pg.reload(wait_until="load")
         c.ok(pg.evaluate("ownBuild()") == "2026.12.08.1", "sw: opens instantly from the stored build")
-        c.ok(pg.evaluate(STORED) == "2026.12.08.10", "sw: newer build stored in the background (%s)" % pg.evaluate(STORED))
-        pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(300)
-        c.ok(pg.evaluate("updateReady") == "2026.12.08.10", "sw: newer build offered (%r)" % pg.evaluate("updateReady"))
-        pg.reload(wait_until="load"); pg.wait_for_timeout(600)
-        c.ok(pg.evaluate("ownBuild()") == "2026.12.08.10", "sw: reload lands on the newer build")
+        got = until(STORED, "2026.12.08.10")
+        c.ok(got == "2026.12.08.10", "sw: newer build stored in the background (%s)" % got)
+        pg.evaluate("checkStoredBuild()")
+        got = until("updateReady", "2026.12.08.10", 5)
+        c.ok(got == "2026.12.08.10", "sw: newer build offered (%r)" % got)
+        pg.reload(wait_until="load")
+        c.ok(pg.evaluate("ownBuild()") == "2026.12.08.10", "sw: reload lands on the newer build (%s)" % pg.evaluate("ownBuild()"))
 
         # a rollback is stored but never offered as an update
         serve("2026.12.08.9")
-        pg.reload(wait_until="load"); pg.evaluate("touchedYet = true"); pg.wait_for_timeout(1500)
-        pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(300)
-        c.ok(pg.evaluate(STORED) == "2026.12.08.9", "sw: a rollback is still stored")
+        pg.reload(wait_until="load")
+        got = until(STORED, "2026.12.08.9")
+        c.ok(got == "2026.12.08.9", "sw: a rollback is still stored (%s)" % got)
+        pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(500)
         c.ok(not pg.evaluate("updateReady"), "sw: a rollback is not offered (%r)" % pg.evaluate("updateReady"))
 
         # a page cut short is never stored; the app still opens offline
         serve("2026.12.10.1", cut=True)
-        pg.reload(wait_until="load"); pg.wait_for_timeout(1500)
+        pg.reload(wait_until="load"); pg.wait_for_timeout(3000)  # nothing to poll for: it must not change
         c.ok(pg.evaluate(STORED) == "2026.12.08.9", "sw: a half-downloaded page is not stored (%s)" % pg.evaluate(STORED))
         ctx.set_offline(True)
-        pg.reload(wait_until="load"); pg.wait_for_timeout(1000)
-        c.ok(pg.evaluate("typeof appAlive !== 'undefined' && appAlive === true"), "sw: the app opens offline")
+        pg.reload(wait_until="load")
+        alive = until("typeof appAlive !== 'undefined' && appAlive === true", True)
+        c.ok(alive is True, "sw: the app opens offline")
         ctx.set_offline(False)
         c.ok(errs == [], "sw: no page errors (%s)" % errs[:2])
     finally:
