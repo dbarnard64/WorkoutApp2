@@ -16,9 +16,10 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings �
 ## Tools
 
 - `python tools/publish.py stage|check` — stage the upload as the live file (keeping the old one as previous.html), or report what's live vs uploaded
-- `python tools/smoke.py src/WorkoutApp.html` — headless Chromium boot test, then runs `tools/regress.py` (regression suite)
-- Playwright is needed locally: `python -m pip install playwright` then `python -m playwright install chromium`
-- `.github/workflows/deploy.yml` — on push to `main`: publish.py stage (stamp gate) → smoke + regress → commit the live `WorkoutApp.html`
+- `python tools/smoke.py src/WorkoutApp.html` — boot test then `tools/regress.py` (regression suite), in Chromium and WebKit (Safari's engine). `IRONLOG_ENGINES=chromium` runs one engine only.
+- Screenshots: `tools/shots/<engine>/*.png` are the last published build's screens; a run writes `new/` beside them (gitignored). A difference is a warning only, and CI makes the new screens the baseline on publish.
+- Playwright is needed locally: `python -m pip install playwright` then `python -m playwright install chromium webkit`
+- `.github/workflows/deploy.yml` — on push to `main`: publish.py stage (stamp gate) → smoke + regress in both engines → screenshots become the baseline → commit the live `WorkoutApp.html`
 
 ## Workflow rules
 

@@ -5,8 +5,10 @@ name: deploy
 # Upload the whole app to src/WorkoutApp.html. Every push to main then:
 #   1. checks the upload's build stamp is newer than the live one
 #   2. keeps the live WorkoutApp.html as previous.html and copies the upload over it
-#   3. boots it in headless Chromium and runs the regression suite
-#   4. only then commits the published file
+#   3. boots it in headless Chromium and WebKit (Safari's engine) and runs the
+#      regression suite in both
+#   4. only then commits the published file, with this build's screenshots as
+#      the baseline the next build is compared against
 #
 # Any step failing fails the run and leaves the live file untouched, so a
 # broken build never reaches a phone. previous.html is the rollback copy.
@@ -30,7 +32,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"  # smoke.py imports regress.py; keep .pyc out of git add -A
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Stage the uploaded build
         run: python3 tools/publish.py stage
@@ -40,11 +42,31 @@ jobs:
         run: |
           set -euo pipefail
           pip install --quiet playwright
-          playwright install --with-deps chromium
+          playwright install --with-deps chromium webkit
 
       - name: Smoke and regression test the staged build
         if: env.MODE == 'publish'
         run: python3 tools/smoke.py WorkoutApp.html
+
+      # A changed look is a warning on the run page, not a failure: these are
+      # the screens to compare when one shows up.
+      - name: Upload screenshots
+        if: always() && env.MODE == 'publish'
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: screenshots
+          path: tools/shots/
+          retention-days: 14
+
+      - name: Keep this build's screenshots as the baseline
+        if: env.MODE == 'publish'
+        run: |
+          set -euo pipefail
+          for d in tools/shots/*/new; do
+            [ -d "$d" ] || continue
+            cp "$d"/*.png "$(dirname "$d")/"
+          done
 
       - name: Commit result
         run: |

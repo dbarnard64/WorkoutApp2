@@ -1,0 +1,4 @@
+# Keep LF everywhere, on every machine: the app, its tools and the workflow
+# are compared byte for byte (publish.py, sw.js tail check).
+* text=auto eol=lf
+*.png binary

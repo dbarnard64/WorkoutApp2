@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+# screenshots from a local or CI run; the baselines above them are kept
+tools/shots/*/new/

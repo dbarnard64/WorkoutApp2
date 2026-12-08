@@ -11,12 +11,19 @@ the day CI happens to run.
 
     python3 tools/regress.py http://localhost:8000/WorkoutApp.html
 
-smoke.py calls run() after its boot check; any failure stops the deploy.
+smoke.py calls run() after its boot check, once per browser engine (Chromium,
+and WebKit - the engine behind Safari on every iPhone). Any failure stops the
+deploy. Screenshot differences are warnings only: they flag a changed look on
+the run page without blocking a deliberate redesign.
 """
 
+import base64
 import json
+import os
 import re
 import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
 
 CLOCK = """(() => { const _D = Date; const OFF = new _D('2026-11-04T10:00:00').getTime() - _D.now();
   class D extends _D { constructor(...a) { if (a.length === 0) super(_D.now() + OFF); else super(...a); }
@@ -25,14 +32,22 @@ CLOCK = """(() => { const _D = Date; const OFF = new _D('2026-11-04T10:00:00').g
 
 SWIPE = """(dx) => { const h = document.querySelector('.dayhead'); const r = h.getBoundingClientRect();
   const x0 = r.left + r.width / 2, y0 = r.top + 40;
-  const mk = (x, y) => new Touch({identifier: 1, target: h, clientX: x, clientY: y});
-  h.dispatchEvent(new TouchEvent('touchstart', {touches: [mk(x0, y0)], changedTouches: [mk(x0, y0)], bubbles: true}));
-  h.dispatchEvent(new TouchEvent('touchend', {touches: [], changedTouches: [mk(x0 + dx, y0)], bubbles: true})); }"""
+  /* a plain event carrying touch fields: WebKit will not let a page construct Touch */
+  const mk = (x, y) => ({identifier: 1, target: h, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y});
+  const fire = (type, touches, changed) => { const e = new Event(type, {bubbles: true, cancelable: true});
+    Object.defineProperty(e, 'touches', {value: touches}); Object.defineProperty(e, 'changedTouches', {value: changed});
+    Object.defineProperty(e, 'targetTouches', {value: touches}); h.dispatchEvent(e); };
+  fire('touchstart', [mk(x0, y0)], [mk(x0, y0)]);
+  fire('touchend', [], [mk(x0 + dx, y0)]); }"""
 
 
 class Checks:
-    def __init__(self):
-        self.failed, self.passed = [], 0
+    def __init__(self, engine="chromium"):
+        self.failed, self.passed, self.warnings = [], 0, []
+        self.engine = engine
+
+    def warn(self, what):
+        self.warnings.append(what)
 
     def ok(self, cond, what):
         if cond:
@@ -61,11 +76,13 @@ def fresh(browser, url, touch=False):
 # the move events are what tell the real distance
 SWIPE_IOS = """(a) => { const h = document.querySelector('.dayhead'); const r = h.getBoundingClientRect();
   const x0 = r.left + r.width / 2, y0 = r.top + 40;
-  const mk = (x, y) => new Touch({identifier: 7, target: h, clientX: x, clientY: y});
-  h.dispatchEvent(new TouchEvent('touchstart', {touches: [mk(x0, y0)], changedTouches: [mk(x0, y0)], bubbles: true}));
-  for (let i = 1; i <= 5; i++) h.dispatchEvent(new TouchEvent('touchmove', {touches: [mk(x0 + a.dx * i / 5, y0 + a.dy * i / 5)], changedTouches: [mk(x0 + a.dx * i / 5, y0 + a.dy * i / 5)], bubbles: true}));
-  const end = a.cancel ? 'touchcancel' : 'touchend';
-  h.dispatchEvent(new TouchEvent(end, {touches: [], changedTouches: [mk(x0, y0)], bubbles: true})); }"""
+  const mk = (x, y) => ({identifier: 7, target: h, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y});
+  const fire = (type, touches, changed) => { const e = new Event(type, {bubbles: true, cancelable: true});
+    Object.defineProperty(e, 'touches', {value: touches}); Object.defineProperty(e, 'changedTouches', {value: changed});
+    Object.defineProperty(e, 'targetTouches', {value: touches}); h.dispatchEvent(e); };
+  fire('touchstart', [mk(x0, y0)], [mk(x0, y0)]);
+  for (let i = 1; i <= 5; i++) { const t = mk(x0 + a.dx * i / 5, y0 + a.dy * i / 5); fire('touchmove', [t], [t]); }
+  fire(a.cancel ? 'touchcancel' : 'touchend', [], [mk(x0, y0)]); }"""
 
 
 def css(pg, name):
@@ -587,13 +604,170 @@ def sw_checks(browser, url, c):
         shutil.rmtree(root, ignore_errors=True)
 
 
-def run(url):
+STUBS = """(() => {
+  window.__shared = []; window.__shareMode = 'ok';
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => !!(d && d.files) });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: (d) => {
+    window.__shared.push({ text: d.text || null, files: (d.files || []).map((f) => f.name) });
+    return window.__shareMode === 'ok' ? Promise.resolve() : Promise.reject(new DOMException('cancelled', 'AbortError')); } });
+  window.__wake = { asked: 0, released: 0 };
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => { window.__wake.asked++;
+    const l = new EventTarget(); l.release = () => { window.__wake.released++; return Promise.resolve(); };
+    return Promise.resolve(l); } } });
+})()"""
+
+
+def feature_checks(browser, url, c):
+    # storage is asked to be kept, once, at launch
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    pg = ctx.new_page()
+    pg.add_init_script("""(() => { window.__p = 0; if (!navigator.storage) return;
+      const a = navigator.storage.persisted && navigator.storage.persisted.bind(navigator.storage);
+      if (a) navigator.storage.persisted = () => { window.__p++; return a(); }; })()""")
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(600)
+    c.ok(pg.evaluate("!navigator.storage || !navigator.storage.persisted || window.__p >= 1"),
+         "asks the browser to keep the app's storage")
+    ctx.close()
+
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate(STUBS)
+
+    # backup goes through the share sheet; only a finished share counts
+    pg.evaluate("S.tab = 'profile'; S.page = 'settings'; render()")
+    c.ok(pg.locator("[data-act=backup-file]").text_content().strip() == "Save backup",
+         "backup button says Save where the share sheet takes files")
+    pg.evaluate("window.__shareMode = 'abort'")
+    pg.click("[data-act=backup-file]"); pg.wait_for_timeout(200)
+    c.ok(pg.evaluate("!settings().lastBackup"), "backing out of the share sheet is not a backup")
+    pg.evaluate("window.__shareMode = 'ok'")
+    pg.click("[data-act=backup-file]"); pg.wait_for_timeout(200)
+    got = pg.evaluate("[window.__shared.length, (window.__shared[1] || {files: []}).files[0] || '', !!settings().lastBackup]")
+    c.ok(got[0] == 2 and re.match(r"iron-log-backup-\d{4}-\d{2}-\d{2}\.json$", got[1]) and got[2],
+         "a shared backup file is named by date and marks the backup done (%s)" % got)
+
+    # screen-on: off by default, held only on Train, let go elsewhere
+    c.ok(pg.locator("[data-act=awake]").count() == 1, "screen-on toggle offered where supported")
+    pg.evaluate("S.tab = 'train'; S.page = null; render()"); pg.wait_for_timeout(100)
+    c.ok(pg.evaluate("__wake.asked") == 0, "screen is not kept on by default")
+    pg.evaluate("S.tab = 'profile'; S.page = 'settings'; render()")
+    pg.click("[data-act=awake]"); pg.wait_for_timeout(100)
+    c.ok(pg.evaluate("settings().awake === true && __wake.asked === 0"), "turning it on in Settings holds nothing yet")
+    pg.evaluate("S.tab = 'train'; S.page = null; render()"); pg.wait_for_timeout(100)
+    pg.evaluate("render()"); pg.wait_for_timeout(100)
+    c.ok(pg.evaluate("__wake.asked") == 1, "Train keeps the screen on, once (%s)" % pg.evaluate("__wake.asked"))
+    pg.evaluate("S.tab = 'profile'; render()"); pg.wait_for_timeout(100)
+    c.ok(pg.evaluate("__wake.released") == 1, "leaving Train lets the screen sleep")
+
+    # the session summary shares to a partner, in the lifter's own unit
+    pg.evaluate("S.tab = 'train'; render()")
+    name = pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '100', r: '5', d: true }, it.name);
+      S.sheet = { type: 'summary', dateLabel: currentDateLabel() }; render(); return it.name; })()""")
+    c.ok(pg.locator("[data-act=copy-summary]").text_content().strip() == "Share", "summary button says Share")
+    pg.click("[data-act=copy-summary]"); pg.wait_for_timeout(200)
+    txt = pg.evaluate("(__shared[__shared.length - 1] || {}).text || ''")
+    c.ok(name in txt, "the shared summary names the lift (%r)" % txt[:80])
+    pg.evaluate("setSetting({ unit: 'lb' }); render()")
+    html = pg.evaluate("document.getElementById('app').innerHTML")
+    c.ok(" kg × " not in html and " lb × " in html, "summary best set is in the chosen unit")
+    pg.evaluate("setSetting({ unit: 'kg' }); S.sheet = null; render()")
+
+    # a lift's PB sheet charts its estimated 1RM week by week
+    got = pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      S.weekOff = -1; patch(it.key, 0, { w: '90', r: '5', d: true }, it.name); S.weekOff = 0;
+      const k = nn(it.name);
+      const vs = liftSeries(k).map((p) => p.v);
+      S.sheet = { type: 'pb', key: k, name: it.name, w: '', r: '', isNew: false, cat: 'other', catAuto: true };
+      render();
+      const chart = /Estimated 1RM by week/.test(document.getElementById('app').textContent) && !!document.querySelector('.chart polyline');
+      S.sheet = { type: 'pb', key: null, name: '', w: '', r: '', isNew: true, cat: 'other', catAuto: true };
+      render();
+      const none = !/Estimated 1RM by week/.test(document.getElementById('app').textContent);
+      S.sheet = null; render();
+      return [vs, chart, none]; })()""")
+    c.ok(got[0] == [105, 117], "per-lift trend is the best estimated 1RM each week (%s)" % got[0])
+    c.ok(got[1], "a lift's PB sheet shows its trend chart")
+    c.ok(got[2], "a new PB entry has no chart")
+    c.ok(errs == [], "no page errors in the feature checks (%s)" % errs[:2])
+    ctx.close()
+
+
+DESIGN = """() => {
+  const buttons = [...document.querySelectorAll('button')].filter((b) => b.offsetParent);
+  /* flat "fade up" buttons: an inset line or ring is fine, a raised outer shadow is not */
+  const raised = buttons.filter((b) => {
+    const s = getComputedStyle(b).boxShadow;
+    return s && s !== 'none' && s.split(/,(?![^(]*\\))/).some((layer) => !/inset/.test(layer));
+  }).map((b) => b.className || b.textContent.trim().slice(0, 20));
+  const display = [...document.querySelectorAll('#app *')].some((e) =>
+    /^"?Big Shoulders Display/.test(getComputedStyle(e).fontFamily));
+  return { raised, display, upnext: /up next/i.test(document.body.innerText) };
+}"""
+
+SCREENS = (
+    ("train", "S.tab = 'train'; S.page = null; S.sheet = null; render(); window.scrollTo(0, 0)"),
+    ("summary", "S.tab = 'train'; S.sheet = { type: 'summary', dateLabel: currentDateLabel() }; render()"),
+    ("settings", "S.sheet = null; S.tab = 'profile'; S.page = 'settings'; render(); window.scrollTo(0, 0)"),
+    ("pbs", "S.tab = 'profile'; S.page = 'pbs'; render(); window.scrollTo(0, 0)"),
+    ("light", "setSetting({ theme: 'daylight' }); applyTheme(); S.tab = 'train'; S.page = null; render(); window.scrollTo(0, 0)"),
+)
+
+DIFF = """async ([a, b]) => {
+  const load = (s) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no;
+    i.src = 'data:image/png;base64,' + s; });
+  const [x, y] = await Promise.all([load(a), load(b)]);
+  if (x.width !== y.width || x.height !== y.height) return 1;
+  const px = (n) => { const c = document.createElement('canvas'); c.width = n.width; c.height = n.height;
+    const g = c.getContext('2d'); g.drawImage(n, 0, 0); return g.getImageData(0, 0, n.width, n.height).data; };
+  const p = px(x), q = px(y);
+  let d = 0;
+  for (let i = 0; i < p.length; i += 4)
+    if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 48) d++;
+  return d / (p.length / 4);
+}"""
+
+
+def design_checks(browser, url, c):
+    # Ember v2 rules that must hold on every screen, then screenshots compared
+    # with the last published build. A changed look is a warning, not a failure:
+    # it shows on the run page so an accidental change is seen.
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
+      patch(it.key, 0, { w: '100', r: '5', d: true }, it.name); render(); })()""")
+    pg.wait_for_timeout(200)
+    base_dir = os.path.join(TOOLS, "shots", c.engine)
+    new_dir = os.path.join(base_dir, "new")
+    os.makedirs(new_dir, exist_ok=True)
+    for name, js in SCREENS:
+        pg.evaluate(js); pg.wait_for_timeout(250)
+        d = pg.evaluate(DESIGN)
+        c.ok(d["raised"] == [], "%s: no raised (3D) buttons %s" % (name, d["raised"][:3]))
+        c.ok(not d["upnext"], "%s: no Up next banner" % name)
+        if name in ("train", "summary", "pbs", "light"):
+            c.ok(d["display"], "%s: Big Shoulders Display is in use" % name)
+        mask = [pg.locator(s) for s in ("#offline-state", ".tnum:has-text('Build ')")]
+        shot = pg.screenshot(mask=mask, animations="disabled")
+        open(os.path.join(new_dir, name + ".png"), "wb").write(shot)
+        base = os.path.join(base_dir, name + ".png")
+        if not os.path.exists(base):
+            c.warn("%s/%s: no baseline screenshot yet (made on the next publish)" % (c.engine, name))
+            continue
+        ratio = pg.evaluate(DIFF, [base64.b64encode(open(base, "rb").read()).decode(),
+                                   base64.b64encode(shot).decode()])
+        if ratio > 0.002:
+            c.warn("%s/%s looks different from the last published build (%.1f%% of pixels) - "
+                   "expected if the design changed; see the screenshots artifact" % (c.engine, name, ratio * 100))
+    c.ok(errs == [], "no page errors in the design checks (%s)" % errs[:2])
+    ctx.close()
+
+
+def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
-    c = Checks()
+    c = Checks(engine)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks):
+        browser = getattr(pw, engine).launch()
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
@@ -603,10 +777,12 @@ def run(url):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: regress.py <url>")
-    res = run(sys.argv[1])
+    if len(sys.argv) not in (2, 3):
+        sys.exit("usage: regress.py <url> [chromium|webkit]")
+    res = run(sys.argv[1], *sys.argv[2:])
     print("%d passed, %d failed" % (res.passed, len(res.failed)))
+    for w in res.warnings:
+        print("  ~ " + w)
     for f in res.failed:
         print("  - " + f)
     sys.exit(1 if res.failed else 0)

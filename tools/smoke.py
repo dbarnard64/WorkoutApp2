@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Pre-publish smoke test for the Iron Log build.
 
-Boots the staged build in headless Chromium and refuses the deploy if the app
-does not come up, then runs the regression suite (tools/regress.py).
+Boots the staged build and refuses the deploy if the app does not come up,
+then runs the regression suite (tools/regress.py). Both run in Chromium and in
+WebKit, the engine behind Safari on every iPhone.
 
     python3 tools/smoke.py WorkoutApp.html
+
+IRONLOG_ENGINES picks the engines (default "chromium webkit"). Each needs
+`python -m playwright install chromium webkit` once.
 
 Exit 0 = safe to publish. Any failure exits non-zero and the workflow stops
 before the live file is touched.
@@ -67,14 +71,14 @@ def serve(root):
     return httpd.server_address[1]
 
 
-def boot_check(filename, port):
+def boot_check(filename, port, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     errors, failures = [], []
     url = "http://localhost:%d/%s" % (port, filename)
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = getattr(pw, engine).launch()
         # A phone is the only device this app ever runs on.
         page = browser.new_context(
             viewport={"width": 390, "height": 844},
@@ -126,11 +130,11 @@ def boot_check(filename, port):
     return failures, errors
 
 
-def annotate(msg):
+def annotate(msg, level="error"):
     """On GitHub, also raise each failure as an annotation: they show on the
     run page without opening the log, which needs a sign-in."""
     if os.environ.get("GITHUB_ACTIONS"):
-        print("::error::" + msg[:500].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+        print("::" + level + "::" + msg[:500].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
 
 
 def main():
@@ -150,33 +154,40 @@ def main():
     print("Structural checks passed.")
 
     port = serve(root)
-    failures, errors = boot_check(filename, port)
-
-    for e in errors:
-        print("  console error: " + e[:300])
-
-    if failures:
-        print("Smoke test FAILED - not publishing:")
-        for f in failures:
-            print("  - " + f[:500])
-            annotate(f)
-        sys.exit(1)
-
-    print("Smoke test passed: app boots, renders, parses a program, and survives a reload.")
-
-    # Behaviour regression: logging, ghost values, drops, menus, swipe, search,
-    # themes and contrast, the session sheet, count wording. See tools/regress.py.
     sys.path.insert(0, TOOLS)
     import regress
 
-    res = regress.run("http://localhost:%d/%s" % (port, filename))
-    if res.failed:
-        print("Regression checks FAILED (%d passed, %d failed) - not publishing:" % (res.passed, len(res.failed)))
-        for f in res.failed:
-            print("  - " + f[:300])
-            annotate(f)
-        sys.exit(1)
-    print("Regression checks passed: %d checks." % res.passed)
+    engines = os.environ.get("IRONLOG_ENGINES", "chromium webkit").split()
+    for engine in engines:
+        failures, errors = boot_check(filename, port, engine)
+
+        for e in errors:
+            print("  [%s] console error: %s" % (engine, e[:300]))
+
+        if failures:
+            print("Smoke test FAILED in %s - not publishing:" % engine)
+            for f in failures:
+                print("  - " + f[:500])
+                annotate("[%s] %s" % (engine, f))
+            sys.exit(1)
+
+        print("[%s] Smoke test passed: app boots, renders, parses a program, and survives a reload." % engine)
+
+        # Behaviour regression: logging, ghost values, drops, menus, swipe, search,
+        # themes and contrast, the session sheet, count wording, the offline
+        # worker, sharing, the screen lock, and the Ember v2 design rules.
+        res = regress.run("http://localhost:%d/%s" % (port, filename), engine)
+        for w in res.warnings:
+            print("  ~ " + w)
+            annotate(w, "warning")
+        if res.failed:
+            print("[%s] Regression checks FAILED (%d passed, %d failed) - not publishing:"
+                  % (engine, res.passed, len(res.failed)))
+            for f in res.failed:
+                print("  - " + f[:300])
+                annotate("[%s] %s" % (engine, f))
+            sys.exit(1)
+        print("[%s] Regression checks passed: %d checks." % (engine, res.passed))
     return 0
 
 

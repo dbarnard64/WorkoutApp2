@@ -110,11 +110,11 @@ On every push to `main`, `.github/workflows/deploy.yml` runs `tools/publish.py s
 1. checks the upload's build stamp is newer than the live one
 2. keeps the live `WorkoutApp.html` as `previous.html` and copies the upload over it
 
-Then it boots the result in headless Chromium and runs the regression suite (`tools/smoke.py`, which calls `tools/regress.py`): the app must render, parse a program, survive a reload, pass every behaviour check, and keep `</html>` within the last 200 bytes, the window `sw.js` uses to decide a downloaded page arrived whole. Only then is the published file committed.
+Then it boots the result in headless Chromium and WebKit (the engine behind Safari on iPhone) and runs the regression suite in both (`tools/smoke.py`, which calls `tools/regress.py`): the app must render, parse a program, survive a reload, pass every behaviour check, and keep `</html>` within the last 200 bytes, the window `sw.js` uses to decide a downloaded page arrived whole. Only then is the published file committed.
 
 Any step failing stops the run and leaves the live file untouched.
 
-To run the same tests locally: `python -m pip install playwright`, `python -m playwright install chromium`, then `python tools/smoke.py src/WorkoutApp.html`.
+To run the same tests locally: `python -m pip install playwright`, `python -m playwright install chromium webkit`, then `python tools/smoke.py src/WorkoutApp.html`.
 
 ### If a deploy goes wrong anyway
 
