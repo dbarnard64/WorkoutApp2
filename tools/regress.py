@@ -1150,18 +1150,18 @@ XP_UNIT = r"""(() => {
   out.weeks = W.map(g);
   manualPBs()[nn(lift)] = { w: '500', r: '1' }; forgetWeekText();
   out.manual = progressState().xp;
-  (S.log.sessions[W[3]] = {})[sk] = { at: W[3] + 'T10:00:00Z', sets: 1, volume: 900 };
+  (S.log.sessions[W[3]] = {})[sk] = { at: W[3] + 'T10:00:00Z', sets: 1, volume: 900 }; forgetWeekText();
   out.session = g(W[3]);
-  // every training day of the program logged in one week
-  const n = trainingDays(activeProgram());
-  out.ndays = [n, exDays.length];
+  // the fourth session of a calendar week brings the bonus
   const WB = wkKey(-6); S.log.sessions[WB] = {};
-  exDays.forEach((d, i) => (S.log.sessions[WB][pid + ':' + d.id] = { at: WB + 'T0' + (i % 10) + ':00:00Z', sets: 0, volume: 0 }));
+  const ks = [0, 1, 2, 3].map((i) => pid + ':d9' + i);
+  ks.forEach((k, i) => (S.log.sessions[WB][k] = { at: '2026-06-0' + (i + 1) + 'T09:00:00Z', d: '2026-06-0' + (i + 1), sets: 0 }));
+  forgetWeekText();
   const pw = progressState();
-  out.week = exDays.map((d) => !!(pw.per[WB + '|' + pid + ':' + d.id] || {}).week);
-  delete S.log.sessions[WB][pid + ':' + exDays[1].id];
+  out.week = ks.map((k) => !!(pw.per[WB + '|' + k] || {}).week);
+  delete S.log.sessions[WB][ks[1]]; forgetWeekText();
   const pw2 = progressState();
-  out.weekMissing = exDays.some((d) => !!(pw2.per[WB + '|' + pid + ':' + d.id] || {}).week);
+  out.weekMissing = ks.some((k) => !!(pw2.per[WB + '|' + k] || {}).week);
   out.total = progressState().xp;
   return out;
 })()"""
@@ -1170,7 +1170,7 @@ XP_FLOW = r"""(() => {
   const out = {};
   const pid = activeProgram().id, day = parsedProgram().days.find((d) => d.items.some((x) => x.kind === 'ex'));
   const it = day.items.find((x) => x.kind === 'ex');
-  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen;
+  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen; delete S.log.settings.medalSeen;
   forgetWeekText();
   S.sheet = null; checkStageUp();
   out.quiet = [S.sheet, settings().xpSeen];                      // nothing logged: no reveal, set silently
@@ -1188,6 +1188,8 @@ XP_FLOW = r"""(() => {
   S.sheet = null; checkStageUp();
   out.reveal = [S.sheet && S.sheet.type, settings().xpSeen === progressState().st.raw];
   S.sheet = null; checkStageUp();
+  out.intro = S.sheet && S.sheet.type;
+  S.sheet = null; checkStageUp();
   out.once = S.sheet;
   const raw = progressState().st.raw;
   setSetting({ xpSeen: raw - 1 }); checkStageUp();
@@ -1198,7 +1200,7 @@ XP_FLOW = r"""(() => {
   out.rankHtml = !!document.querySelector('.rankup .emb');
   S.sheet = null; setSetting({ xpSeen: raw + 4 }); checkStageUp();
   out.down = [S.sheet, settings().xpSeen === raw];                // sets deleted: follows down, no sheet
-  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen; forgetWeekText();
+  S.log.weeks = {}; S.log.sessions = {}; delete S.log.settings.xpSeen; delete S.log.settings.medalSeen; forgetWeekText();
   (S.log.sessions[wk] = {})[pid + ':' + day.id] = { at: wk + 'T10:00:00Z', sets: 1 };
   S.sheet = null; checkStageUp(true);
   out.first = S.sheet;                                            // a brand-new user's first session: no reveal
@@ -1219,18 +1221,18 @@ def xp_checks(browser, url, c):
     c.ok(u["toNext"] == 1050 + 1100 + 1150, "xp: XP to next stage from zero %s" % (u["toNext"],))
     w = u["weeks"]
     c.ok(w[0] == [1, "", 5, False], "xp: first time a lift is logged sets the bar, unticked/blank sets earn nothing %s" % (w[0],))
-    c.ok(w[1] == [1, "r", 55, False], "xp: more reps at the record weight is a rep PB %s" % (w[1],))
+    c.ok(w[1] == [1, "", 5, False], "xp: more reps at the record weight is not a PB %s" % (w[1],))
     c.ok(w[2] == [1, "w", 105, False], "xp: heavier than ever is a weight PB %s" % (w[2],))
     c.ok(w[3] == [1, "", 5, False], "xp: a lighter set is no PB %s" % (w[3],))
     c.ok(w[4] == [40, "", 200, True], "xp: sets capped at 40 a day %s" % (w[4],))
-    c.ok(u["manual"] == 370, "xp: hand-entered PBs earn nothing %s" % (u["manual"],))
+    c.ok(u["manual"] == 320, "xp: hand-entered PBs earn nothing %s" % (u["manual"],))
     c.ok(u["session"] == [1, "", 55, False], "xp: a logged session adds 50 %s" % (u["session"],))
-    c.ok(u["ndays"][0] == u["ndays"][1] and u["ndays"][0] >= 2, "xp: training days of the program %s" % (u["ndays"],))
-    c.ok(u["week"].count(True) == 1 and u["week"][-1], "xp: whole program week bonus lands once, on the last day %s" % (u["week"],))
-    c.ok(not u["weekMissing"], "xp: no week bonus with a day missing")
+    c.ok(u["week"] == [False, False, False, True], "xp: week bonus lands on the 4th session of the week %s" % (u["week"],))
+    c.ok(not u["weekMissing"], "xp: no week bonus with three sessions")
     f = pg.evaluate(XP_FLOW)
     c.ok(f["quiet"][0] is None and f["quiet"][1] == 0, "xp: empty log gets no reveal %s" % (f["quiet"],))
     c.ok(f["reveal"] == ["reveal", True], "xp: a log from before levels gets the reveal once %s" % (f["reveal"],))
+    c.ok(f["intro"] == "medals", "medals: medals already earned are shown once after the reveal %s" % f["intro"])
     c.ok(f["once"] is None, "xp: the reveal is not shown twice")
     c.ok(f["raw"] >= 4, "xp: flow seed passes a rank (stage %s)" % f["raw"])
     c.ok(f["raw"] % 3 != 0, "xp: flow seed lands mid-rank (stage %s)" % f["raw"])
@@ -1249,8 +1251,56 @@ def xp_checks(browser, url, c):
     c.ok("XP" in (pg.locator(".sumxp").inner_text() if pg.locator(".sumxp").count() else ""), "xp: summary shows what logging brings")
     pg.locator("[data-act=log-session]").click()
     pg.wait_for_timeout(150)
-    c.ok(pg.evaluate("S.sheet === null || ['stageup', 'rankup'].includes(S.sheet.type)"), "xp: logging closes the summary or celebrates")
+    c.ok(pg.evaluate("S.sheet === null || ['stageup', 'rankup', 'medals', 'reveal'].includes(S.sheet.type)"), "xp: logging closes the summary or celebrates")
     c.ok(not errs, "xp: no page errors %s" % errs[:2])
+    ctx.close()
+
+
+MEDAL_UNIT = r"""(() => {
+  const out = {};
+  const pid = activeProgram().id, wk = wkKey(-2);
+  S.log.weeks = {}; S.log.sessions = {}; S.log.body = { '2026-01-01': '80' };
+  const put = (k, name, w, r) => { S.log.weeks[wk] = S.log.weeks[wk] || {}; S.log.weeks[wk][k] = { n: name, 0: { w: w, r: r, d: true } }; };
+  put(pid + ':d1e0', 'Bench Press', '100', '5');
+  put(pid + ':d1e1', 'Back Squat', '110', '3');
+  put(pid + ':d1e2', 'Romanian Deadlift', '200', '5');
+  put(pid + ':d1e3', 'Incline Bench Press', '150', '5');
+  const at = new Date(2026, 0, 5, 6, 15).toISOString();
+  (S.log.sessions[wk] = {})[pid + ':d1'] = { at: at, d: wk, sets: 4 };
+  forgetWeekText();
+  const tier = () => { const m = {}; medalState().list.forEach((x) => (m[x.id] = x.tier)); return m; };
+  let t = tier();
+  out.first = [t['plate-bench'], t['plate-squat'], t['plate-dead'], t['bw-bench'], t['bw-squat'], t['early'], t['late'], t.sessions];
+  const ms = medalState();
+  out.total = ms.total;
+  out.hidden = ms.list.filter((m) => m.hidden).map((m) => m.name);
+  // the sheet: seen now, then a heavier bench is gold
+  setSetting({ xpSeen: 999, medalSeen: tier() }); S.sheet = null;
+  put(pid + ':d1e0', 'Bench Press', '140', '1'); forgetWeekText();
+  checkStageUp();
+  out.sheet = S.sheet && [S.sheet.type, S.sheet.ids.join(',')];
+  render();
+  out.svg = document.querySelectorAll('.sheet svg.medal').length;
+  S.sheet = null; checkStageUp();
+  out.again = S.sheet;
+  S.tab = 'profile'; S.page = 'progress'; S.progTab = 'badges'; render();
+  out.cells = document.querySelectorAll('.mcell').length;
+  return out;
+})()"""
+
+
+def medal_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    m = pg.evaluate(MEDAL_UNIT)
+    c.ok(m["first"] == [2, 1, 0, 3, 0, 3, 0, 0],
+         "medals: plate tiers, variations excluded, bodyweight ratio, early session %s" % (m["first"],))
+    c.ok(m["total"] == 31, "medals: 31 in all (%s)" % m["total"])
+    c.ok(m["hidden"] == ["Hidden", "Hidden", "Hidden"], "medals: unearned hidden ones stay hidden %s" % (m["hidden"],))
+    c.ok(m["sheet"] == ["medals", "plate-bench"], "medals: a new tier shows the medal sheet %s" % (m["sheet"],))
+    c.ok(m["svg"] >= 1, "medals: the sheet draws the medal")
+    c.ok(m["again"] is None, "medals: shown once")
+    c.ok(m["cells"] == 15, "medals: the Medals tab lists every medal (%s)" % m["cells"])
+    c.ok(not errs, "medals: no page errors %s" % errs[:2])
     ctx.close()
 
 
@@ -1291,7 +1341,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
