@@ -142,6 +142,8 @@ def train_checks(browser, url, c):
     c.ok(pg.locator(".card").nth(0).locator(".discs").is_visible() is False, "collapsed lifts are summary pills")
     card = open_card(pg, 0)
     c.ok(pg.locator(".card:has(.detail) .setrow .disc").count() == 6, "each set row has its disc")
+    c.ok(pg.locator(".card:has(.detail) .droppill").count() == 6 and pg.locator(".card:has(.detail) .cprog").count() == 1,
+         "an open lift keeps a drop tag per set and its progress bar element")
     log_set(pg, card, 0, "100", "8")
     c.ok("on" in pg.locator(".card:has(.detail) .setrow .disc").nth(0).get_attribute("class"), "row disc logs a set")
     d2 = pg.locator(".card:has(.detail) .setrow .disc").nth(1)
@@ -157,9 +159,13 @@ def train_checks(browser, url, c):
             log_set(pg, card, i)
     c.ok(pg.locator(".ring b").inner_text() == "1/9", "ring counts finished lifts")
     pg.locator(".card:has(.detail) .card-top").click(); pg.wait_for_timeout(100)
-    c.ok(pg.locator(".card").nth(0).locator(".meta").inner_text().startswith("6 of 6 sets"), "done pill reads 6 of 6 sets")
+    c.ok(pg.locator(".card").nth(0).locator(".count").inner_text().startswith("6/6"), "a done lift reads 6/6 on its right")
     pg.click("[data-act=daymenu]"); pg.wait_for_timeout(100)
     c.ok(pg.locator(".dmenu [data-act=reorder-on]").count() == 1, "day menu opens")
+    c.ok(pg.locator(".dmenu [data-act=dayswap-open]").count() == 1 and pg.locator(".dmenu [data-act=day-clear]").count() == 1,
+         "swap day and fresh day live in the day menu")
+    c.ok(pg.locator(".list > .dash, .copylast").count() == 0 and pg.locator(".addlink[data-act=addex-open]").count() == 1,
+         "the bottom of the day is just + Add an exercise and Finish")
     pg.click(".dmenu [data-act=clear-day]"); pg.wait_for_timeout(200)
     c.ok(pg.evaluate("dayProgress(currentDay()).done") == 6, "dismissed clear keeps the log")
     pg.reload(); pg.wait_for_timeout(900)
