@@ -1307,6 +1307,57 @@ def medal_checks(browser, url, c):
     ctx.close()
 
 
+PB_MEAS = r"""(() => {
+  const out = {};
+  const pid = activeProgram().id;
+  S.log.weeks = {}; S.log.sessions = {}; S.log.pbs = {};
+  const put = (wk, k, name, w, r) => { (S.log.weeks[wk] = S.log.weeks[wk] || {})[k] = { n: name, 0: { w: w, r: r, d: true } }; };
+  const W = [wkKey(-10), wkKey(-9), wkKey(-8), wkKey(-1)];
+  put(W[0], pid + ':d1e0', 'Bench Press', '80', '5');
+  put(W[1], pid + ':d1e0', 'Bench Press', '85', '5');
+  put(W[2], pid + ':d1e0', 'Bench Press', '85', '6');
+  put(W[3], pid + ':d1e0', 'Bench Press', '85', '6');
+  put(W[0], pid + ':d1e1', 'Leg Press', '100', '10');
+  put(W[3], pid + ':d1e1', 'Leg Press', '120', '10');
+  S.log.body = { [W[0]]: '82', [W[3]]: '80' };
+  forgetWeekText();
+  const p = progressState();
+  out.hist = (p.hist[nn('Bench Press')] || []).map((x) => [x.w, x.r, x.pb]);
+  out.log = p.pbLog.map((x) => [x.name, x.add]);
+  out.stall = stallWeeks(p.hist[nn('Bench Press')]);
+  S.tab = 'profile'; S.page = 'pbs'; render();
+  out.big = document.querySelectorAll('.b3row .b3').length;
+  out.bw = (document.querySelector('.b3 .b3-bw') || {}).textContent || '';
+  out.recent = document.querySelectorAll('[data-act=lift-open].gl-row').length;
+  document.querySelector('.b3[data-act=lift-open]').click();
+  out.lift = [S.page, document.querySelectorAll('.trend .tr-dot').length, document.querySelectorAll('.liftpage .gl-row').length,
+    !!document.querySelector('[data-act=pb-edit]')];
+  document.querySelector('.backbtn').click();
+  out.back = S.page;
+  S.page = 'measures'; setSetting({ goalW: '78' }); render();
+  out.meas = [!!document.querySelector('.bwcard .trend'), !!document.querySelector('.tr-goal'), document.querySelectorAll('.bw-chip').length,
+    document.querySelectorAll('.tg-row').length > 0, !!document.querySelector('input[data-in=bodyw]')];
+  out.goal = document.querySelector('.bw-goal .gl-s').textContent;
+  return out;
+})()"""
+
+
+def pb_measures_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    m = pg.evaluate(PB_MEAS)
+    c.ok(m["hist"] == [[80, 5, False], [85, 5, True], [85, 6, False], [85, 6, False]], "bests: a lift's history, PB only when heavier %s" % (m["hist"],))
+    c.ok(m["log"] == [["Bench Press", 5], ["Leg Press", 20]], "bests: recent PBs with what was added %s" % (m["log"],))
+    c.ok(m["stall"] >= 6, "bests: a lift with no heavier set for 6+ weeks is flagged (%s)" % m["stall"])
+    c.ok(m["big"] == 3 and "BW" in m["bw"], "bests: big three with x body weight %s" % m["bw"])
+    c.ok(m["recent"] == 2, "bests: recent PBs listed")
+    c.ok(m["lift"] == ["lift", 1, 4, True], "bests: lift page with chart, PB dot, sessions and edit %s" % (m["lift"],))
+    c.ok(m["back"] == "pbs", "bests: back from a lift returns to Personal bests")
+    c.ok(m["meas"] == [True, True, 3, True, True], "measures: chart, goal line, changes, tonnage by group, today's entry %s" % (m["meas"],))
+    c.ok("to go" in m["goal"], "measures: goal says how far to go (%s)" % m["goal"])
+    c.ok(not errs, "bests/measures: no page errors %s" % errs[:2])
+    ctx.close()
+
+
 def layout_checks(browser, url, c):
     # Profile, Settings and Style as grouped in 2026.12.09.1
     ctx, pg, errs = fresh(browser, url)
@@ -1344,7 +1395,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
