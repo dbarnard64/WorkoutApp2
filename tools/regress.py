@@ -125,6 +125,9 @@ def log_set(pg, card, i, w=None, r=None):
     if w is not None:
         card.locator('input[data-in=w][data-i="%d"]' % i).fill(w)
         card.locator('input[data-in=r][data-i="%d"]' % i).fill(r)
+        # auto-tick fires 700 ms after typing stops; on a slow runner it could land
+        # before the tap below and the tap would then untick the set
+        pg.evaluate("clearTimeout(tickTimer)")
         card.locator('input[data-in=r][data-i="%d"]' % i).press("Tab")
     pg.locator(".card:has(.detail) .setrow .disc").nth(i).click()
     pg.wait_for_timeout(100)
