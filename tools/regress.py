@@ -1515,6 +1515,97 @@ def pb_measures_checks(browser, url, c):
     ctx.close()
 
 
+FOCUS = r"""(() => {
+  const out = {};
+  const pid = activeProgram().id;
+  S.log.weeks = {}; S.log.sessions = {}; S.log.pbs = {};
+  const put = (wk, k, name, w, r, n) => { const e = { n: name };
+    for (let i = 0; i < (n || 1); i++) e[i] = { w: w, r: r, d: true }; (S.log.weeks[wk] = S.log.weeks[wk] || {})[k] = e; };
+  const W = [wkKey(-6), wkKey(-5), wkKey(-4), wkKey(0)];
+  put(W[0], pid + ':d1e0', 'Hip Thrust', '100', '8');
+  put(W[1], pid + ':d1e0', 'Hip Thrust', '100', '10');
+  put(W[2], pid + ':d1e0', 'Hip Thrust', '105', '6');
+  put(W[0], pid + ':d1e1', 'Romanian Deadlift', '70', '8');
+  put(W[0], pid + ':d1e2', 'Bulgarian Split Squat', '16', '10');
+  put(W[0], pid + ':d1e3', 'Bench Press', '60', '5');
+  put(W[3], pid + ':d1e0', 'Hip Thrust', '60', '12', 3);
+  put(W[3], pid + ':d1e1', 'Romanian Deadlift', '40', '10', 2);
+  (S.log.sessions[W[3]] = S.log.sessions[W[3]] || {})[pid + ':d1'] = { at: todayISO() + 'T09:00:00', d: todayISO() };
+  S.log.body = { [W[0]]: '62' };
+  forgetWeekText(); progMemo = null;
+  let p = progressState();
+  out.strength = [p.pbs, p.pbLog.map((x) => x.reps || 0).join(','), trainFocus(), RK()[0].name, stageName(stageOf(1))];
+  const ids = () => medalState().list.map((m) => m.id);
+  out.sMedals = [ids().includes('plate-bench'), ids().some((x) => x.indexOf('glute-') === 0)];
+  S.tab = 'profile'; S.page = 'pbs'; render();
+  out.sCards = [...document.querySelectorAll('.b3row .b3 .b3-top > span')].map((e) => e.textContent);
+  out.sChart = document.querySelectorAll('.mus').length;
+  setSetting({ xpSeen: 0, medalSeen: {} });
+  S.page = 'settings'; render();
+  out.setRow = document.querySelectorAll('[data-act=focus-set]').length;
+  document.querySelector('[data-act=focus-set][data-f=shape]').click();
+  checkStageUp(false);
+  out.silent = [S.sheet, settings().xpSeen === progressState().st.raw, 'glute-hip' in settings().medalSeen];
+  p = progressState();
+  out.shape = [p.pbs, p.pbLog.map((x) => x.reps || 0).join(','), trainFocus(), RK()[0].name, stageName(stageOf(1))];
+  const ms = medalState().list;
+  out.tiers = ['glute-hip', 'glute-rdl', 'glute-bss'].map((id) => (ms.find((m) => m.id === id) || {}).tier);
+  out.noPlate = !ms.some((m) => m.id.indexOf('plate-') === 0 || m.id.indexOf('bw-') === 0);
+  S.page = 'pbs'; render();
+  out.cards = [...document.querySelectorAll('.b3row .b3 .b3-top > span')].map((e) => e.textContent);
+  out.chart = [...document.querySelectorAll('.mus')].slice(0, 2).map((e) => e.textContent);
+  out.recent = [...document.querySelectorAll('.rp-r b')].map((e) => e.textContent);
+  document.querySelector('[data-act=sig-open]').click();
+  out.sheet = [S.sheet && S.sheet.type, document.querySelectorAll('.sigmark.on').length];
+  document.querySelector('.sigmark.on').closest('button').click();
+  document.querySelector('[data-act=sig-done]').click();
+  out.picked = [settings().sig.shape.length, document.querySelectorAll('.b3row .b3').length];
+  document.querySelector('[data-act=sig-open]').click();
+  document.querySelector('[data-act=sig-reset]').click();
+  out.reset = [settings().sig.shape, document.querySelectorAll('.b3row .b3').length];
+  S.page = 'progress'; S.progTab = null; render();
+  out.road = [...document.querySelectorAll('.road-name')].map((e) => e.textContent).join(',');
+  out.rkn = document.querySelectorAll('[data-act=rank-names]').length;
+  document.querySelector('[data-act=rank-names][data-v=forge]').click();
+  out.forge = document.querySelector('.road-name').textContent;
+  setSetting({ rankNames: null });
+  S.pbFlash = { k: 'x', i: 0, at: Date.now(), reps: 2 };
+  out.chip = pbChip();
+  /* the hint: mostly glute work over three weeks, no focus chosen */
+  setSetting({ focus: null, focusTip: null });
+  put(W[3], pid + ':d1e4', 'Cable Kickback', '15', '15', 30);
+  forgetWeekText(); progMemo = null;
+  S.page = 'pbs'; render();
+  out.tip = !!document.querySelector('.focustip');
+  document.querySelector('[data-act=focus-tip-no]').click();
+  out.tipGone = [!document.querySelector('.focustip'), settings().focusTip, trainFocus()];
+  return out;
+})()"""
+
+
+def focus_checks(browser, url, c):
+    ctx, pg, errs = fresh(browser, url)
+    m = pg.evaluate(FOCUS)
+    c.ok(m["strength"] == [1, "0", "strength", "Ore", "Ore I"], "focus: strength by default, a PB is heavier, Forge names %s" % (m["strength"],))
+    c.ok(m["sMedals"] == [True, False], "focus: strength keeps the plate clubs %s" % (m["sMedals"],))
+    c.ok(m["sCards"] == ["Bench", "Squat", "Deadlift"] and m["sChart"] == 0, "focus: strength signature lifts are the big three, no muscle chart %s" % (m["sCards"],))
+    c.ok(m["setRow"] == 2, "focus: Settings offers Strength / Shape")
+    c.ok(m["silent"] == [None, True, True], "focus: switching moves level and medals quietly %s" % (m["silent"],))
+    c.ok(m["shape"] == [2, "2,0", "shape", "Quartz", "Quartz I"], "focus: shape counts rep PBs, Gem names %s" % (m["shape"],))
+    c.ok(m["tiers"] == [2, 2, 1] and m["noPlate"], "focus: glute clubs against body weight replace plate clubs %s" % (m["tiers"],))
+    c.ok(m["cards"] == ["Hip Thrust", "RDL", "Split Squat"], "focus: shape signature lifts %s" % (m["cards"],))
+    c.ok(len(m["chart"]) == 2 and m["chart"][0].startswith("Glutes") and m["chart"][0].endswith("3") and m["chart"][1].endswith("2"),
+         "focus: sets per muscle this week %s" % (m["chart"],))
+    c.ok("+2 reps" in m["recent"], "focus: recent PBs name a rep PB %s" % (m["recent"],))
+    c.ok(m["sheet"] == ["sig", 3] and m["picked"] == [2, 2] and m["reset"] == [None, 3], "focus: choose signature lifts, reset to defaults %s %s %s" % (m["sheet"], m["picked"], m["reset"]))
+    c.ok(m["road"] == "Quartz,Rose Quartz,Amethyst,Sapphire,Emerald,Diamond" and m["rkn"] == 3 and m["forge"] == "Ore",
+         "focus: gem road, rank names choice %s / %s" % (m["road"], m["forge"]))
+    c.ok("+2 reps" in m["chip"], "focus: the PB chip says how many more reps (%s)" % m["chip"])
+    c.ok(m["tip"] and m["tipGone"] == [True, 1, "strength"], "focus: the shape hint shows once and Not now keeps it away %s" % (m["tipGone"],))
+    c.ok(not errs, "focus: no page errors %s" % errs[:2])
+    ctx.close()
+
+
 def layout_checks(browser, url, c):
     # Profile, Settings and Style as grouped in 2026.12.09.1
     ctx, pg, errs = fresh(browser, url)
@@ -1552,7 +1643,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, focus_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
