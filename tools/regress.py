@@ -413,6 +413,42 @@ def remove_and_grab_checks(browser, url, c):
     c.ok(pg.evaluate("(historyIndex()[nn('Lat Pulldown')] || []).length") == 1, "earlier run still counts as history")
     c.ok(errs == [], "no page errors around grab-and-go runs")
     ctx.close()
+    # A grab-and-go done yesterday instead of the program day: swap the day to it,
+    # then bring yesterday's sets in. They move (counted once), fill the swap's
+    # own copies of those lifts, and the session record follows with its date.
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("""(() => { """ + CLEAR + """ localStorage.setItem('ironlog.v1', JSON.stringify({
+      programs: [{ id: 'pP', title: 'Eight Week Build', start: '2026-11-01',
+                   raw: 'Eight Week Build - 8 weeks\\nDay 1 - Upper\\nBench Press - 4x8\\nDay 2 - Lower\\nSquat - 4x6\\nDay 3 - Push\\nOverhead Press - 3x8\\nDay 4 - Pull\\nDeadlift - 3x5\\nBarbell Row - 3x8' },
+                 { id: 'pG', title: 'Back Pump', raw: 'Back Pump\\nLat Pulldown - 3x10\\nCable Row - 3x12' }],
+      activeId: 'pP',
+      log: { weeks: { '2026-11-02': { 'pG:d0e0': { 0: { d: true, w: '70', r: '10' }, 1: { d: true, w: '70', r: '9' }, n: 'Lat Pulldown' },
+                                      'pG:d0e1': { 0: { d: true, w: '50', r: '12' }, n: 'Cable Row' } } },
+             sessions: { '2026-11-02': { 'pG:d0': { at: '2026-11-03T18:00:00Z', d: '2026-11-03', sets: 3, volume: 1990,
+                                                     pn: 'Back Pump', dn: '', gg: 1 } } },
+             ggRun: { pG: '2026-11-03' }, settings: { autoRest: false } } })); })()""")
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(900)
+    pg.evaluate("S.tab = 'train'; S.weekOff = 0; S.dayIdx = 3; S.sheet = { type: 'dayswap', di: currentDayIndex(), dayId: currentDay().id, orig: 'Pull' }; render()")
+    pg.locator('[data-act=dayswap-pick][data-pid=pG]').click(); pg.wait_for_timeout(150)
+    btn = pg.locator('[data-act=gg-bring]')
+    c.ok(btn.count() == 1 and "3 sets" in btn.inner_text().lower(), "a swapped day offers yesterday's grab-and-go sets (%s)" % (btn.all_inner_texts(),))
+    pg.evaluate("window.confirm = () => true")
+    btn.click(); pg.wait_for_timeout(200)
+    got = pg.evaluate("""(() => { const w = S.log.weeks[wkNow()] || {}, old = S.log.weeks['2026-11-02'] || {};
+      const ex = dayExtras(currentDayIndex()).map((it) => [w[it.key].n, setIdx(w[it.key]).length, w[it.key][0] && w[it.key][0].w]);
+      const ss = S.log.sessions[wkNow()] || {}, rec = ss[scopedDay(currentDay().id)];
+      return { ex: ex, left: Object.keys(old).filter((k) => k.indexOf('pG:') === 0).length,
+        oldS: Object.keys(S.log.sessions['2026-11-02'] || {}).length, rec: rec && [rec.d, rec.pn, rec.gg],
+        hist: Object.keys(S.log.weeks).reduce((n, wk) => n + Object.values(S.log.weeks[wk]).filter((e) => e && e.n === 'Lat Pulldown' && e[0] && e[0].d).length, 0),
+        undo: !!undoInfo(),
+        btn: document.querySelectorAll('[data-act=gg-bring]').length }; })()""")
+    c.ok(got["ex"] == [["Lat Pulldown", 2, "70"], ["Cable Row", 1, "50"]], "brought-in sets fill the swapped day's lifts (%s)" % got["ex"])
+    c.ok(got["left"] == 0 and got["oldS"] == 0, "the grab-and-go run leaves its own history (%s)" % got)
+    c.ok(got["rec"] == ["2026-11-03", "Eight Week Build", 0], "the session moves to the program day with its date (%s)" % got["rec"])
+    c.ok(got["hist"] == 1, "the moved sets count once in history (%s)" % got["hist"])
+    c.ok(got["undo"] and got["btn"] == 0, "the move keeps an undo and the offer goes")
+    c.ok(errs == [], "no page errors bringing in a grab-and-go run")
+    ctx.close()
 
 
 def data_safety_checks(browser, url, c):
@@ -522,6 +558,36 @@ def parser_checks(browser, url, c):
     c.ok(any("Chest dominant" in n for n in r[0][3]), "day description kept as a note")
     c.ok("Seated Calf Raise|3|12\u201315" in r[1][2], "a long rest note in brackets doesn't hide the lift (%s)" % r[1][2])
     c.ok(r[2][1] is True and r[2][2] == [], "a day headed REST is a rest day")
+    # the ways lifts get written in pastes: each line must come out as name / sets / reps
+    lines = pg.evaluate("""(ls) => ls.map((l) => { const e = parseProgram('Test\\n' + l).days[0];
+      const x = e && e.items.find((i) => i.kind === 'ex'); return x ? x.name + '|' + x.sets + '|' + x.reps : null; })""", [
+        "**1. Bench Press** – 4 sets × 6–8 reps", "Squat 5x5 @ 100kg", "Leg Press 4 x 10 @ RPE 8",
+        "Barbell Row 4×8 – rest 90 sec", "Seated Cable Row 3 x 10-12, rest 60-90s", "Hammer Curl 3 x 12 - 60s rest",
+        "Bench Press: 4 sets, 8-10 reps", "Barbell Curl – 10 reps x 3 sets", "Overhead Press (4x8)",
+        "A1. EZ Bar Curl 3x10", "Bench Press 5,5,3,3,1", "Side Plank – 3 sets x 30s each side",
+        "DB Row — 3 × 10/arm", "Seated Row 3 x 8 to 12", "Squat 4x6 tempo 3-1-1",
+        "Hip Thrust – 4 sets x 8-10 reps, 2 sec pause at top", "Exercise 2: Hip Thrust 4x10"])
+    want = ["Bench Press|4|6–8", "Squat|5|5", "Leg Press|4|10", "Barbell Row|4|8", "Seated Cable Row|3|10-12",
+            "Hammer Curl|3|12", "Bench Press|4|8-10", "Barbell Curl|3|10", "Overhead Press|4|8", "EZ Bar Curl|3|10",
+            "Bench Press|5|5/5/3/3/1", "Side Plank|3|30s each side", "DB Row|3|10 per arm", "Seated Row|3|8-12",
+            "Squat|4|6", "Hip Thrust|4|8-10", "Hip Thrust|4|10"]
+    for g, w in zip(lines, want):
+        c.ok(g == w, "pasted lift reads as %s (got %s)" % (w, g))
+    drops = pg.evaluate("""(ls) => ls.map((l) => { const e = parseProgram('Leg Day\\n' + l).days[0];
+      const x = e && e.items.find((i) => i.kind === 'ex'); return x ? x.name + '|' + x.sets + '|' + x.reps + '|' + x.drop : null; })""", [
+        "Leg Press - 4 x 8-12 (dropset)", "Leg Press - 4 x 8-12 (dropset on final set)", "Leg Press - 4 x 8-12 (last set dropset)",
+        "Leg Press - 4 x 8-12 (drop set to failure)", "Leg Press - 4 x 8-12 (DS)", "Leg Press - 4 x 8-12 last set dropset",
+        "Drop set: Leg Press 4x8-12", "Leg Press - 4 x 8-12 (double drop set)"])
+    c.ok(drops == ["Leg Press|4|8-12|1"] * 7 + ["Leg Press|4|8-12|2"], "drop-set wordings keep the lift and mark the drop (%s)" % drops)
+    shapes = pg.evaluate("""(ts) => ts.map((t) => parseProgram(t).days.map((d) => d.title + ':' + d.items.filter((x) => x.kind === 'ex').length).join(' / '))""", [
+        "Full Body\n\nWorkout A\nSquat 3x5\nBench Press 3x5\n\nWorkout B\nDeadlift 1x5\nOverhead Press 3x5",
+        "PPL\nPush Day:\nBench 4x8\nPull Day:\nRow 4x8\nLeg Day:\nSquat 4x8",
+        "Mon – Chest\nBench 4x8\nWed – Back\nRow 4x8",
+        "Upper\nBench Press\nSets: 4\nReps: 8-10\nRest: 90s\nPull Ups\nSets: 3\nReps: AMRAP",
+        "Pull\n| Exercise | Sets | Reps | Rest |\n|---|---|---|---|\n| Deadlift | 3 | 5 | 3 min |\n| Pull Ups | 4 | 6-8 | 2 min |",
+        "Leg Day\nSquat 4x8\nLeg Press 3x12"])
+    c.ok(shapes == ["Workout A:2 / Workout B:2", "Push Day:1 / Pull Day:1 / Leg Day:1", "Chest:1 / Back:1", ":2", ":2", ":2"],
+         "split headings, field lines and sets/reps columns read as days and lifts (%s)" % shapes)
     c.ok(errs == [], "no page errors in the parser checks")
     ctx.close()
 
