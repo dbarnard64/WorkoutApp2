@@ -469,7 +469,27 @@ Rest: 60-90 sec on isolation, 90-120 sec on leg press.
 """
 
 
+LEGDAY2 = 'SETH FEROCE-INSPIRED LEG DAY – 90 MINUTES\n\nOld-school bodybuilding | High intensity | Maximum pump | No squats or deadlifts\n\nQUADS\n\n1. Leg Press – 4 × 12, 10, 10, 8\n\nHeavy, controlled reps.\nFinal set drop set × 12–15.\n\n2. Leg Extensions – 4 × 15, 12, 12, 10\n\n2-second squeeze at the top.\nFinal set double drop set + 10 partial reps.\n\n3. Single-Leg Press – 3 × 12–15 each leg\n\nSlow negatives.\nFull comfortable range of motion.\n\nHAMSTRINGS & GLUTES\n\n4. Seated Leg Curls – 4 × 15, 12, 10, 10\n\n2-second squeeze.\nFinal set drop set.\n\n5. Lying Leg Curls – 4 × 12–15\n\nSlow eccentric.\nFinal set + 8–10 partial reps.\n\n6. Machine Hip Thrusts – 3 × 12–15\n\nHard glute contraction.\nControlled lowering.\n\nGLUTES & ADDUCTORS\n\n7. Seated Hip Adductor – 3 × 15–20\n\nControlled stretch.\n2-second squeeze.\n\n8. Cable Glute Kickbacks – 2 × 15 each leg\n\nStrict form.\nNo swinging.\n\nCALVES\n\n9. Seated Calf Raises – 4 × 15–20\n\nDeep stretch.\n2-second contraction.\nFinal set + 10 partial reps.\n\nINTENSITY:\n\nHeavy sets: 1–2 reps from failure.\nIsolation exercises: Last set to technical failure.\nRest: 60–90 seconds on isolation, 90–120 seconds on leg press.\nTempo: Controlled negatives, explosive but controlled concentric.\n\nTOTAL: 31 WORKING SETS\n\nGoal: Massive quad pump, thick hamstrings, developed glutes and full calves. Leave nothing in the tank on your final isolation sets. 💪\n'
+
+
 def paste_and_day_checks(browser, url, c):
+    # a chat-written leg day: numbered lifts, "4 x 12, 10, 10, 8", capitals for groups,
+    # drop sets only in the notes, the rules block after the lifts
+    ctx, pg, errs = fresh(browser, url)
+    r = pg.evaluate("""(t) => { const dp = parseProgram(t); const d = dp.days[0];
+      return { title: dp.title, n: dp.days.length,
+        ex: d.items.filter((x) => x.kind === 'ex').map((x) => x.name + '|' + x.sets + '|' + (x.drop || 0)),
+        sec: d.items.filter((x) => x.kind === 'sec').map((x) => x.label),
+        per: (d.items.find((x) => x.kind === 'ex') || {}).repsPer, dr: (d.items.find((x) => x.kind === 'ex') || {}).dropReps,
+        info: dp.info.map((s) => s.heading) }; }""", LEGDAY2)
+    c.ok(r["title"].startswith("SETH FEROCE") and r["n"] == 1, "a chat-written leg day keeps its title (%s)" % r["title"])
+    c.ok(r["ex"] == ["Leg Press|4|1", "Leg Extensions|4|2", "Single-Leg Press|3|0", "Seated Leg Curls|4|1", "Lying Leg Curls|4|0",
+                     "Machine Hip Thrusts|3|0", "Seated Hip Adductor|3|0", "Cable Glute Kickbacks|2|0", "Seated Calf Raises|4|0"],
+         "a chat-written leg day reads all nine lifts with their drop sets (%s)" % r["ex"])
+    c.ok(r["sec"] == ["QUADS", "HAMSTRINGS & GLUTES", "GLUTES & ADDUCTORS", "CALVES"], "capitalised muscle groups head their lifts (%s)" % r["sec"])
+    c.ok(r["per"] == ["12", "10", "10", "8"] and r["dr"] == "12–15", "sets x a list of reps, and the drop's reps from its note (%s %s)" % (r["per"], r["dr"]))
+    c.ok("INTENSITY" in r["info"], "the rules after the lifts go to the workout's notes (%s)" % r["info"])
+    ctx.close()
     # the paste preview lists each lift as read, with notes beside them
     ctx, pg, errs = fresh(browser, url)
     pg.evaluate("(t) => { S.editing = 'new'; S.draft = { text: t, start: mondayISO() }; S.sheet = null; render(); }", LEGDAY)
