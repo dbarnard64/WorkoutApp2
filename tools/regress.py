@@ -1566,8 +1566,14 @@ FOCUS = r"""(() => {
   S.page = 'progress'; S.progTab = null; render();
   out.road = [...document.querySelectorAll('.road-name')].map((e) => e.textContent).join(',');
   out.rkn = document.querySelectorAll('[data-act=rank-names]').length;
+  out.rknOn = document.querySelector('[data-act=rank-names].on').dataset.v;
   document.querySelector('[data-act=rank-names][data-v=forge]').click();
-  out.forge = document.querySelector('.road-name').textContent;
+  out.forge = [document.querySelector('.road-name').textContent, document.querySelector('[data-act=rank-names].on').dataset.v];
+  /* a new focus brings its own names back */
+  setSetting({ focus: 'strength' });
+  { const bt = document.createElement('button'); bt.dataset.act = 'focus-set'; bt.dataset.f = 'shape';
+    document.body.appendChild(bt); bt.click(); bt.remove(); }
+  out.refocus = [settings().rankNames == null, gemsOn()];
   setSetting({ rankNames: null });
   S.pbFlash = { k: 'x', i: 0, at: Date.now(), reps: 2 };
   out.chip = pbChip();
@@ -1598,8 +1604,9 @@ def focus_checks(browser, url, c):
          "focus: sets per muscle this week %s" % (m["chart"],))
     c.ok("+2 reps" in m["recent"], "focus: recent PBs name a rep PB %s" % (m["recent"],))
     c.ok(m["sheet"] == ["sig", 3] and m["picked"] == [2, 2] and m["reset"] == [None, 3], "focus: choose signature lifts, reset to defaults %s %s %s" % (m["sheet"], m["picked"], m["reset"]))
-    c.ok(m["road"] == "Quartz,Rose Quartz,Amethyst,Sapphire,Emerald,Diamond" and m["rkn"] == 3 and m["forge"] == "Ore",
-         "focus: gem road, rank names choice %s / %s" % (m["road"], m["forge"]))
+    c.ok(m["road"] == "Quartz,Rose Quartz,Amethyst,Sapphire,Emerald,Diamond" and m["rkn"] == 2 and m["rknOn"] == "gems"
+         and m["forge"] == ["Ore", "forge"] and m["refocus"] == [True, True],
+         "focus: gem road, rank names Forge/Gems, new focus resets them %s / %s %s %s" % (m["road"], m["rknOn"], m["forge"], m["refocus"]))
     c.ok("+2 reps" in m["chip"], "focus: the PB chip says how many more reps (%s)" % m["chip"])
     c.ok(m["tip"] and m["tipGone"] == [True, 1, "strength"], "focus: the shape hint shows once and Not now keeps it away %s" % (m["tipGone"],))
     c.ok(not errs, "focus: no page errors %s" % errs[:2])
