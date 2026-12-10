@@ -451,6 +451,64 @@ def remove_and_grab_checks(browser, url, c):
     ctx.close()
 
 
+LEGDAY = """Seth Feroce Leg Day – 90 Min
+
+Day 1 – Legs
+
+Quads:
+Leg Press – 4 x 8-12 (drop set)
+Reps 12, 10, 10, 8. Heavy, controlled reps. Last set drops for 12-15.
+Leg Extensions – 4 x 10-15 (double drop set)
+Reps 15, 12, 12, 10. 2-sec squeeze at the top.
+Single-Leg Press – 3 x 12-15 each leg
+Slow negatives, full comfortable range.
+
+Intensity rules
+Heavy sets: 1-2 reps from failure.
+Rest: 60-90 sec on isolation, 90-120 sec on leg press.
+"""
+
+
+def paste_and_day_checks(browser, url, c):
+    # the paste preview lists each lift as read, with notes beside them
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("(t) => { S.editing = 'new'; S.draft = { text: t, start: mondayISO() }; S.sheet = null; render(); }", LEGDAY)
+    pg.wait_for_timeout(200)
+    rows = pg.evaluate("[...document.querySelectorAll('.pvex')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())")
+    c.ok(len(rows) == 3 and "12/10/10/8" in rows[0] and "drop" in rows[0], "paste preview lists the lifts as read (%s)" % rows)
+    c.ok(pg.locator(".pvnote").count() == 3, "paste preview shows the notes under their lifts")
+    pg.locator('[data-act=paste-save]').first.click(); pg.wait_for_timeout(300)
+    gid = pg.evaluate("S.activeId")
+    # a grab-and-go's day card names the session and counts it
+    c.ok(pg.evaluate("document.querySelector('.dayhead h1') && document.querySelector('.dayhead h1').textContent") == "Legs",
+         "a grab-and-go day card shows the session name")
+    c.ok("3 lifts" in pg.locator(".dayhead .dhsub").inner_text(), "a grab-and-go day card counts its lifts")
+    # per-set targets from the note sit in the reps boxes; the note stays
+    pg.evaluate("S.openEx = currentDay().items.find((x) => x.kind === 'ex').key; render()")
+    ph = pg.evaluate("[...document.querySelectorAll('.card:has(.detail) input[data-in=r]')].map((x) => x.placeholder)")
+    c.ok(ph == ["12", "10", "10", "8"], "per-set rep targets fill the reps boxes (%s)" % ph)
+    c.ok(pg.locator(".note", has_text="Reps 12, 10, 10, 8").count() == 1, "the per-set note stays on screen")
+    pg.locator(".card:has(.detail) .droppill").last.click(); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("document.querySelector('.card:has(.detail) input[data-in=dq]').placeholder") == "12-15", "the drop's reps come from the note")
+    # the program's rules, one line at the foot of the day
+    c.ok(pg.locator(".dayrules summary", has_text="Intensity rules").count() == 1, "the day shows the workout's rules line")
+    # starting a grab-and-go when the program has an untouched session today asks first
+    pg.evaluate("S.activeId = S.programs[0].id; S.log.wo = null; S.openEx = null; seedToday(); S.tab = 'train'; render()")
+    pg.evaluate("(id) => { const b = document.createElement('button'); b.dataset.act = 'pick-prog'; b.dataset.id = id; document.body.appendChild(b); b.click(); }", gid)
+    pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("S.sheet && S.sheet.type") == "ggask" and pg.locator("[data-act=ggask-swap]").count() == 1,
+         "starting a grab-and-go on a program day asks first")
+    pg.locator("[data-act=ggask-swap]").click(); pg.wait_for_timeout(200)
+    got = pg.evaluate("[S.activeId === S.programs[0].id, (daySwap(currentDay()) || {}).src, dayExtras(currentDayIndex()).length]")
+    c.ok(got == [True, gid, 3], "Swap it in swaps today's program day for the workout (%s)" % got)
+    # once the day is swapped, starting it again doesn't ask
+    pg.evaluate("(id) => { const b = document.createElement('button'); b.dataset.act = 'pick-prog'; b.dataset.id = id; document.body.appendChild(b); b.click(); }", gid)
+    pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("S.activeId") == gid and pg.evaluate("S.sheet") is None, "no question once the day is already swapped")
+    c.ok(errs == [], "no page errors around paste preview, targets, rules and the ask")
+    ctx.close()
+
+
 def data_safety_checks(browser, url, c):
     # moving a numbered program's start later re-labels weeks but never folds them together
     ctx, pg, errs = fresh(browser, url)
@@ -1474,7 +1532,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
