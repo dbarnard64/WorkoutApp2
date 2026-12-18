@@ -472,6 +472,52 @@ Rest: 60-90 sec on isolation, 90-120 sec on leg press.
 LEGDAY2 = 'SETH FEROCE-INSPIRED LEG DAY – 90 MINUTES\n\nOld-school bodybuilding | High intensity | Maximum pump | No squats or deadlifts\n\nQUADS\n\n1. Leg Press – 4 × 12, 10, 10, 8\n\nHeavy, controlled reps.\nFinal set drop set × 12–15.\n\n2. Leg Extensions – 4 × 15, 12, 12, 10\n\n2-second squeeze at the top.\nFinal set double drop set + 10 partial reps.\n\n3. Single-Leg Press – 3 × 12–15 each leg\n\nSlow negatives.\nFull comfortable range of motion.\n\nHAMSTRINGS & GLUTES\n\n4. Seated Leg Curls – 4 × 15, 12, 10, 10\n\n2-second squeeze.\nFinal set drop set.\n\n5. Lying Leg Curls – 4 × 12–15\n\nSlow eccentric.\nFinal set + 8–10 partial reps.\n\n6. Machine Hip Thrusts – 3 × 12–15\n\nHard glute contraction.\nControlled lowering.\n\nGLUTES & ADDUCTORS\n\n7. Seated Hip Adductor – 3 × 15–20\n\nControlled stretch.\n2-second squeeze.\n\n8. Cable Glute Kickbacks – 2 × 15 each leg\n\nStrict form.\nNo swinging.\n\nCALVES\n\n9. Seated Calf Raises – 4 × 15–20\n\nDeep stretch.\n2-second contraction.\nFinal set + 10 partial reps.\n\nINTENSITY:\n\nHeavy sets: 1–2 reps from failure.\nIsolation exercises: Last set to technical failure.\nRest: 60–90 seconds on isolation, 90–120 seconds on leg press.\nTempo: Controlled negatives, explosive but controlled concentric.\n\nTOTAL: 31 WORKING SETS\n\nGoal: Massive quad pump, thick hamstrings, developed glutes and full calves. Leave nothing in the tank on your final isolation sets. 💪\n'
 
 
+def swap_notes_checks(browser, url, c):
+    # Swapping a program day to a grab-and-go (or another program day) brings
+    # the workout's notes, headings, rep targets and drop sets along, not just
+    # its lifts; swaps saved before that read them from the source.
+    ctx, pg, errs = fresh(browser, url)
+    pg.evaluate("""((g) => { """ + CLEAR + """ localStorage.setItem('ironlog.v1', JSON.stringify({
+      programs: [{ id: 'pP', title: 'Eight Week Build', start: '2026-11-01',
+                   raw: 'Eight Week Build - 8 weeks\\nDay 1 - Upper\\nBench Press - 4x8\\nPause at the bottom.\\nDay 2 - Lower\\nSquat - 4x6\\nDay 3 - Push\\nOverhead Press - 3x8\\nDay 4 - Pull\\nDeadlift - 3x5\\nBarbell Row - 3x8' },
+                 { id: 'pG', title: 'Leg Day', raw: g }],
+      activeId: 'pP', log: { weeks: {}, settings: { autoRest: false } } })); })""" , LEGDAY2)
+    pg.goto(url, wait_until="load"); pg.wait_for_timeout(900)
+    pg.evaluate("S.tab = 'train'; S.weekOff = 0; S.dayIdx = 3; S.sheet = { type: 'dayswap', di: currentDayIndex(), dayId: currentDay().id, orig: 'Pull' }; render()")
+    pg.locator('[data-act=dayswap-pick][data-pid=pG]').click(); pg.wait_for_timeout(150)
+    def look():
+        return pg.evaluate("""(() => {
+          const notes = [...document.querySelectorAll('.wrap .note')].map((e) => e.textContent);
+          const secs = [...document.querySelectorAll('.wrap .sec .eyebrow')].map((e) => e.textContent);
+          const lp = dayExtras(currentDayIndex()).find((it) => it.name === 'Leg Press');
+          S.openEx = lp && lp.key; render();
+          const card = document.querySelector('[data-key="' + (lp && lp.key) + '"]');
+          const box = card ? card.closest('.card') || card.parentElement : null;
+          const ph = box ? [...box.querySelectorAll('input')].map((i) => i.placeholder) : [];
+          const drop = box ? box.querySelectorAll('.droppill.on').length : 0;
+          S.openEx = null; render();
+          return { notes: notes, secs: secs, ph: ph, drop: drop }; })()""")
+    got = look()
+    c.ok("Heavy, controlled reps." in got["notes"] and "No swinging." in got["notes"], "a swapped-in grab-and-go keeps its notes (%d)" % len(got["notes"]))
+    n = got["notes"]
+    c.ok("Heavy, controlled reps." in n and "No swinging." in n and n.index("Heavy, controlled reps.") < n.index("No swinging."),
+         "the notes keep the workout's order")
+    c.ok(any("QUADS" in s.upper() for s in got["secs"]) and any("CALVES" in s.upper() for s in got["secs"]), "a swapped-in grab-and-go keeps its headings (%s)" % got["secs"])
+    c.ok("12" in got["ph"] and "8" in got["ph"], "a swapped-in lift keeps its per-set rep targets (%s)" % got["ph"])
+    c.ok(got["drop"] == 1, "a swapped-in lift keeps its drop set (%s)" % got["drop"])
+    # a swap saved before notes were kept reads them from the grab-and-go
+    pg.evaluate("delete S.log.weeks[wkNow()][daySwapKey(currentDay().id)].fl; render()")
+    old = look()
+    c.ok(old["notes"] == got["notes"] and old["secs"] == got["secs"], "an older swap shows the notes too")
+    # a day swapped for another program day keeps that day's notes
+    pg.evaluate("S.log.weeks = {}; S.dayIdx = 2; S.sheet = { type: 'dayswap', di: currentDayIndex(), dayId: currentDay().id, orig: 'Push' }; render()")
+    pg.locator('[data-act=dayswap-pickday][data-i="0"]').click(); pg.wait_for_timeout(150)
+    c.ok("Pause at the bottom." in pg.evaluate("[...document.querySelectorAll('.wrap .note')].map((e) => e.textContent)"),
+         "a day swapped for another program day keeps its notes")
+    c.ok(errs == [], "no page errors around swapped-day notes")
+    ctx.close()
+
+
 def paste_and_day_checks(browser, url, c):
     # a chat-written leg day: numbered lifts, "4 x 12, 10, 10, 8", capitals for groups,
     # drop sets only in the notes, the rules block after the lifts
@@ -657,6 +703,22 @@ def parser_checks(browser, url, c):
         "Leg Press - 4 x 8-12 (drop set to failure)", "Leg Press - 4 x 8-12 (DS)", "Leg Press - 4 x 8-12 last set dropset",
         "Drop set: Leg Press 4x8-12", "Leg Press - 4 x 8-12 (double drop set)"])
     c.ok(drops == ["Leg Press|4|8-12|1"] * 7 + ["Leg Press|4|8-12|2"], "drop-set wordings keep the lift and mark the drop (%s)" % drops)
+    # numbered, timed blocks ("4. CHEST \u2013 STRETCH & FINISHER (12\u201315 MIN)") head their lifts, never become one
+    tb = pg.evaluate("""(t) => { const dp = parseProgram(t); return [dp.title,
+        dp.days[0].items.filter((x) => x.kind !== 'note').map((x) => x.kind === 'ex' ? x.name + '|' + x.sets : '# ' + x.label)]; }""",
+        "Afternoon bud! \U0001f4aa\n\nGreat session today.\n\nBACK & CHEST \u2013 BACK DOMINANT\n\n"
+        "1. BACK \u2013 WIDTH & HEAVY DENSITY (25 MIN)\n\n1. Neutral-Grip Lat Pulldowns \u2013 4 sets x 8\u201312 reps\n\n"
+        "Pull elbows down towards your hips.\nRest: 75 sec.\n\n2. BACK \u2013 LAT WIDTH & DETAIL (15 MIN)\n\n"
+        "2. Straight-Arm Cable Pulldowns \u2013 3 sets x 12\u201315 reps\n\nLast set: Drop set.\n\n"
+        "3. CHEST \u2013 STRETCH & FINISHER (12\u201315 MIN)\n\n3. Pec Deck Flyes \u2013 3 sets x 12\u201315 reps\n\n"
+        "4. FINAL BACK PUMP (8\u201310 mins)\n\n4. Machine Lat Pullover \u2013 2 sets x 15 reps\n\n"
+        "TRAINING GUIDELINES\n\nRest: Follow prescribed rest periods.\n")
+    c.ok(tb[0] == "BACK & CHEST \u2013 BACK DOMINANT", "a timed block heading isn't taken for the title (%s)" % tb[0])
+    c.ok(tb[1] == ["# BACK \u2013 WIDTH & HEAVY DENSITY (25 MIN)", "Neutral-Grip Lat Pulldowns|4",
+                   "# BACK \u2013 LAT WIDTH & DETAIL (15 MIN)", "Straight-Arm Cable Pulldowns|3",
+                   "# CHEST \u2013 STRETCH & FINISHER (12\u201315 MIN)", "Pec Deck Flyes|3",
+                   "# FINAL BACK PUMP (8\u201310 mins)", "Machine Lat Pullover|2"],
+         "numbered, timed blocks head their lifts, not lifts with no sets (%s)" % tb[1])
     shapes = pg.evaluate("""(ts) => ts.map((t) => parseProgram(t).days.map((d) => d.title + ':' + d.items.filter((x) => x.kind === 'ex').length).join(' / '))""", [
         "Full Body\n\nWorkout A\nSquat 3x5\nBench Press 3x5\n\nWorkout B\nDeadlift 1x5\nOverhead Press 3x5",
         "PPL\nPush Day:\nBench 4x8\nPull Day:\nRow 4x8\nLeg Day:\nSquat 4x8",
@@ -1650,7 +1712,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, focus_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, focus_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
