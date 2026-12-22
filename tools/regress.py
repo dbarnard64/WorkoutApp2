@@ -472,6 +472,9 @@ Rest: 60-90 sec on isolation, 90-120 sec on leg press.
 LEGDAY2 = 'SETH FEROCE-INSPIRED LEG DAY – 90 MINUTES\n\nOld-school bodybuilding | High intensity | Maximum pump | No squats or deadlifts\n\nQUADS\n\n1. Leg Press – 4 × 12, 10, 10, 8\n\nHeavy, controlled reps.\nFinal set drop set × 12–15.\n\n2. Leg Extensions – 4 × 15, 12, 12, 10\n\n2-second squeeze at the top.\nFinal set double drop set + 10 partial reps.\n\n3. Single-Leg Press – 3 × 12–15 each leg\n\nSlow negatives.\nFull comfortable range of motion.\n\nHAMSTRINGS & GLUTES\n\n4. Seated Leg Curls – 4 × 15, 12, 10, 10\n\n2-second squeeze.\nFinal set drop set.\n\n5. Lying Leg Curls – 4 × 12–15\n\nSlow eccentric.\nFinal set + 8–10 partial reps.\n\n6. Machine Hip Thrusts – 3 × 12–15\n\nHard glute contraction.\nControlled lowering.\n\nGLUTES & ADDUCTORS\n\n7. Seated Hip Adductor – 3 × 15–20\n\nControlled stretch.\n2-second squeeze.\n\n8. Cable Glute Kickbacks – 2 × 15 each leg\n\nStrict form.\nNo swinging.\n\nCALVES\n\n9. Seated Calf Raises – 4 × 15–20\n\nDeep stretch.\n2-second contraction.\nFinal set + 10 partial reps.\n\nINTENSITY:\n\nHeavy sets: 1–2 reps from failure.\nIsolation exercises: Last set to technical failure.\nRest: 60–90 seconds on isolation, 90–120 seconds on leg press.\nTempo: Controlled negatives, explosive but controlled concentric.\n\nTOTAL: 31 WORKING SETS\n\nGoal: Massive quad pump, thick hamstrings, developed glutes and full calves. Leave nothing in the tank on your final isolation sets. 💪\n'
 
 
+CHESTDAY = 'Afternoon bud! \U0001f4aa\nAbsolutely. Let\u2019s put together a chest-dominant bodybuilding chest & back session with a serious chest pump, upper-chest development, lower-pec thickness and enough back volume to maintain width, density and symmetry.\nI\u2019m keeping it aligned with your previous Golden Era / FST-7-inspired training style, with no deadlifts and no unnecessary supersets.\nCHEST & BACK \u2013 CHEST DOMINANT\nChest: 65% emphasis | Back: 35% emphasis\n1. Chest \u2013 Heavy foundation\nExercise\nSets\nReps\nRest\nIncline Smith Machine Press\n4\n6\u201310\n2 min\nFlat Dumbbell Press\n3\n8\u201312\n90 sec\nWeighted Chest Dips\n3\n8\u201312\n90 sec\nIntensity:\nFirst exercise: Last set to technical failure.\nFlat DB press: Controlled negative, explosive concentric.\nDips: Slight forward lean to emphasise lower chest. Use assisted dips if shoulders become uncomfortable.\n2. Chest \u2013 Isolation & stretch\nExercise\nSets\nReps\nRest\nIncline Cable Fly\n3\n12\u201315\n60 sec\nPec Deck Fly\n3\n12\u201315\n60 sec\nIntensity:\n2\u20133 second eccentric.\nDeep controlled stretch.\nSqueeze hard for 2 seconds.\nLast pec deck set: Drop set once.\n3. Back \u2013 Width & thickness\nExercise\nSets\nReps\nRest\nWide-Grip Lat Pulldown\n3\n8\u201312\n90 sec\nChest-Supported T-Bar Row\n3\n8\u201312\n90 sec\nSingle-Arm Cable Lat Pulldown\n2\n12\u201315\n60 sec\nIntensity:\nFocus on full lat stretch.\nDrive elbows down rather than pulling with your arms.\nHold contractions for 1 second.\nKeep torso controlled.\n4. FST-7 Chest finisher\nStanding Cable Chest Fly\n7 sets \xd7 10\u201312 reps\n30\u201340 seconds rest\n1-second squeeze on every repetition.\nControlled stretch and contraction.\nKeep the weight moderate. The goal is to accumulate an enormous chest pump without sacrificing technique.\n5. Optional finisher \u2013 Back\nIf you have another 5 minutes:\nStraight-Arm Cable Pulldown\n2 sets \xd7 15\u201320 reps\n45 seconds rest.\nTraining intensity guidelines\nExercise type\nIntensity\nHeavy presses\n1\u20132 reps in reserve initially\nIsolation movements\nLast set to technical failure\nBack exercises\n1\u20132 reps in reserve\nFST-7 finisher\nNear failure on final sets\nProgression: When you achieve the top of the rep range on every working set with good form, increase the weight slightly next session.\nA few important points:\nWarm up your shoulders and perform 2\u20133 progressive warm-up sets before heavy pressing.\nDon\u2019t force deep dips if they irritate your shoulders.\nGiven your previous palpitations during intense training, avoid forced reps, prolonged breath-holding and excessive stimulant use. Keep your breathing controlled and stop if palpitations or chest discomfort return.\nMy coaching recommendation\nThis is a chest-focused session, so don\u2019t turn the back exercises into another heavy workout. Your priority is progressive overload on the presses, excellent pec contractions and sufficient recovery.\nThe target: Leave the gym with a properly stimulated chest, not a completely exhausted nervous system.\nLet\u2019s build that upper-chest shelf! \U0001f4aa\n'
+
+
 def swap_notes_checks(browser, url, c):
     # Swapping a program day to a grab-and-go (or another program day) brings
     # the workout's notes, headings, rep targets and drop sets along, not just
@@ -515,6 +518,43 @@ def swap_notes_checks(browser, url, c):
     c.ok("Pause at the bottom." in pg.evaluate("[...document.querySelectorAll('.wrap .note')].map((e) => e.textContent)"),
          "a day swapped for another program day keeps its notes")
     c.ok(errs == [], "no page errors around swapped-day notes")
+    ctx.close()
+
+
+def swap_paste_checks(browser, url, c):
+    # "Swap this whole day" takes a pasted workout, one day only, and puts it on that day
+    ctx, pg, errs = fresh(browser, url)
+    pg.locator(".dmore").first.click(); pg.wait_for_timeout(150)
+    pg.locator("[data-act=dayswap-open]").click(); pg.wait_for_timeout(150)
+    pg.locator("[data-act=dayswap-paste]").click(); pg.wait_for_timeout(150)
+    box, go = pg.locator("[data-in=swap-text]"), pg.locator("[data-act=dayswap-paste-go]")
+    was = pg.evaluate("[S.programs.length, S.activeId, S.dayIdx]")
+    c.ok(go.is_disabled(), "nothing pasted, nothing to use")
+    box.fill("Day 1 - Push\nBench Press 3x8\nDay 2 - Pull\nCable Row 3x10"); pg.wait_for_timeout(500)
+    c.ok(go.is_disabled() and "2 days" in pg.locator("#swap-preview").inner_text(), "two days are refused, and it says why")
+    box.fill("see you at the gym"); pg.wait_for_timeout(500)
+    c.ok(go.is_disabled(), "text with no lifts is refused")
+    # this one mentions weeks, which must not turn it into a program
+    text = CHESTDAY + "\nRepeat for 4 weeks.\n"
+    box.fill(text); pg.wait_for_timeout(500)
+    c.ok(go.is_enabled() and "10 lifts" in pg.locator("#swap-preview").inner_text(), "one day is read and offered")
+    go.click(); pg.wait_for_timeout(200)
+    state = """(() => { const g = S.programs[S.programs.length - 1], ex = dayExtras(currentDayIndex());
+      return { n: S.programs.length, at: [S.activeId, S.dayIdx], single: isSingle(g), title: g.title, sheet: !!S.sheet,
+        ex: ex.map((x) => x.name), t: (daySwap(currentDay()) || {}).t, src: (daySwap(currentDay()) || {}).src === g.id,
+        notes: [...document.querySelectorAll('.wrap .note')].map((e) => e.textContent) }; })()"""
+    got = pg.evaluate(state)
+    c.ok(got["t"] == "CHEST & BACK \u2013 CHEST DOMINANT" and got["src"] and len(got["ex"]) == 10 and not got["sheet"],
+         "the pasted workout takes the day's place (%s)" % got)
+    c.ok("Rest: 2 min." in got["notes"], "with its notes")
+    c.ok(got["at"] == was[1:] and got["n"] == was[0] + 1 and got["single"], "the program stays active and the workout is saved as a one-day workout")
+    pg.evaluate("window.confirm = () => true")
+    pg.locator("[data-act=dayswap-off]").first.click(); pg.wait_for_timeout(200)
+    c.ok(pg.evaluate("!daySwap(currentDay()) && dayExtras(currentDayIndex()).length === 0"), "Back to the program restores the day")
+    pg.evaluate("(t) => { S.sheet = { type: 'dayswap', di: currentDayIndex(), dayId: currentDay().id, orig: 'x', paste: 1, text: t }; render(); }", text)
+    go.click(); pg.wait_for_timeout(200)
+    c.ok(pg.evaluate("S.programs.length") == was[0] + 1, "the same text pasted again isn't saved twice")
+    c.ok(errs == [], "no page errors pasting onto a day (%s)" % errs[:2])
     ctx.close()
 
 
@@ -713,6 +753,41 @@ def parser_checks(browser, url, c):
         "3. CHEST \u2013 STRETCH & FINISHER (12\u201315 MIN)\n\n3. Pec Deck Flyes \u2013 3 sets x 12\u201315 reps\n\n"
         "4. FINAL BACK PUMP (8\u201310 mins)\n\n4. Machine Lat Pullover \u2013 2 sets x 15 reps\n\n"
         "TRAINING GUIDELINES\n\nRest: Follow prescribed rest periods.\n")
+    # the same blocks without a time in brackets, numbered or with keycaps
+    read = """(t) => { const dp = parseProgram(t); return [dp.title,
+        dp.days[0].items.filter((x) => x.kind !== 'note').map((x) => x.kind === 'ex' ? x.name + '|' + x.sets + '|' + x.reps : '# ' + x.label),
+        dp.days[0].items.filter((x) => x.kind === 'note').map((x) => x.text), dp.info.map((s) => s.heading)]; }"""
+    blocks = ("Back Focus Session\n\n%s BACK \u2013 WIDTH & HEAVY DENSITY\n\n1. Lat Pulldown \u2013 4 sets x 8 reps\n\nRest: 75 sec.\n\n"
+              "%s CHEST \u2013 STRETCH & FINISHER\n\n2. Pec Deck Flyes \u2013 3 sets x 12 reps\n\n%s Final Back Pump\n\n3. Pullover \u2013 2 sets x 15 reps\n")
+    for ns in (("1.", "2.", "3."), ("1\ufe0f\u20e3", "2\ufe0f\u20e3", "3\ufe0f\u20e3")):
+        nt = pg.evaluate(read, blocks % ns)
+        c.ok(nt[0] == "Back Focus Session" and nt[1] == ["# BACK \u2013 WIDTH & HEAVY DENSITY", "Lat Pulldown|4|8",
+             "# CHEST \u2013 STRETCH & FINISHER", "Pec Deck Flyes|3|12", "# Final Back Pump", "Pullover|2|15"],
+             "blocks without a time head their lifts (%s)" % nt[:2])
+    # a chat table copied one cell per line, with cues between the blocks
+    want = ["# Chest \u2013 Heavy foundation", "Incline Smith Machine Press|4|6\u201310", "Flat Dumbbell Press|3|8\u201312",
+            "Weighted Chest Dips|3|8\u201312", "# Chest \u2013 Isolation & stretch", "Incline Cable Fly|3|12\u201315",
+            "Pec Deck Fly|3|12\u201315", "# Back \u2013 Width & thickness", "Wide-Grip Lat Pulldown|3|8\u201312",
+            "Chest-Supported T-Bar Row|3|8\u201312", "Single-Arm Cable Lat Pulldown|2|12\u201315", "# FST-7 Chest finisher",
+            "Standing Cable Chest Fly|7|10\u201312", "# Optional finisher \u2013 Back", "Straight-Arm Cable Pulldown|2|15\u201320"]
+    for how, t in (("as pasted", CHESTDAY), ("with blank lines", CHESTDAY.replace("\n", "\n\n")),
+                   ("without its numbers", re.sub(r"(?m)^\d\. ", "", CHESTDAY))):
+        cd = pg.evaluate(read, t)
+        c.ok(cd[0] == "CHEST & BACK \u2013 CHEST DOMINANT", "chest day %s keeps its title (%s)" % (how, cd[0]))
+        c.ok(cd[1] == want, "chest day %s reads as 5 blocks and 10 lifts (%s)" % (how, cd[1]))
+        c.ok(cd[2][:1] == ["Rest: 2 min."] and "Keep torso controlled." in cd[2] and "Training intensity guidelines" in cd[3]
+             and not any("reps in reserve" in x for x in cd[2]), "chest day %s keeps rests and cues on the day, guidelines apart (%s)" % (how, cd[2]))
+    # numbered lifts with no sets, and lifts with a dash in the name, are still lifts
+    plain = pg.evaluate(read, "Pull day\n1. Cable Row 3x10\n2. Row \u2013 Upper Back\n3. Curl 3x10")
+    c.ok(plain[1] == ["Cable Row|3|10", "Row \u2013 Upper Back|null|", "Curl|3|10"], "a lift with a dash isn't a heading (%s)" % plain[1])
+    # a workout saved while the heading still read as a lift: logged sets follow their lift by name
+    raw = blocks % ("1.", "2.", "3.")
+    kept = pg.evaluate("""(t) => { S.programs.push({ id: 'pR', title: 'R', raw: t }); const wk = '2026-10-26';
+        S.log.weeks[wk] = { 'pR:d0e2': { n: 'Pec Deck Flyes', 0: { d: true, w: '40', r: '12' } },
+                            'pR:d0e4': { n: 'Pullover', 0: { d: true, w: '30', r: '15' } } };
+        const was = S.activeId; S.activeId = 'pR'; parsedProgram(); S.activeId = was;
+        return Object.keys(S.log.weeks[wk]).sort().map((k) => k + '=' + S.log.weeks[wk][k].n + '|' + S.log.weeks[wk][k][0].w); }""", raw)
+    c.ok(kept == ["pR:d0e1=Pec Deck Flyes|40", "pR:d0e2=Pullover|30"], "logged sets follow their lift when a heading stops being one (%s)" % kept)
     c.ok(tb[0] == "BACK & CHEST \u2013 BACK DOMINANT", "a timed block heading isn't taken for the title (%s)" % tb[0])
     c.ok(tb[1] == ["# BACK \u2013 WIDTH & HEAVY DENSITY (25 MIN)", "Neutral-Grip Lat Pulldowns|4",
                    "# BACK \u2013 LAT WIDTH & DETAIL (15 MIN)", "Straight-Arm Cable Pulldowns|3",
@@ -1712,7 +1787,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, focus_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
