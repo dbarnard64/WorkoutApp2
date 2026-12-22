@@ -1781,13 +1781,39 @@ def layout_checks(browser, url, c):
     ctx.close()
 
 
+def reach_checks(browser, url, c):
+    # controls used mid-set are big enough to hit, and nothing is cut off
+    ctx, pg, errs = fresh(browser, url)
+    box = "((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.width, r.height, r.right, r.bottom]; })"
+    pg.evaluate("""(() => { S.weekOff = -1; const wk = wkNow(); S.weekOff = 0;
+      const it = currentDay().items.find((x) => x.kind === 'ex'); const w = S.log.weeks[wk] = {}; const e = w[it.key] = { n: it.name };
+      for (let i = 0; i < 6; i++) e[i] = { d: true, w: '112,5', r: '10' };
+      forgetWeekText(); S.openEx = it.key; render(); })()""")
+    for act in ("sets-minus", "sets-plus"):
+        w, h = pg.evaluate(box + "('.detail [data-act=%s]')" % act)[:2]
+        c.ok(w >= 40 and h >= 40, "%s is at least 40 px each way (%d x %d)" % (act, w, h))
+    c.ok(pg.evaluate("""(() => { const t = [...document.querySelectorAll('.htab td')];
+      return t.length > 6 && t.every((x) => x.scrollWidth <= x.clientWidth + 1); })()"""), "six sets of history show in full")
+    for width in (390, 375):
+        pg.set_viewport_size({"width": width, "height": 844})
+        c.ok(pg.evaluate("[...document.querySelectorAll('.pill')].pop().getBoundingClientRect().right <= document.querySelector('.dayhead').getBoundingClientRect().right + 1"),
+             "the seven days fit the page at %d px" % width)
+    pg.evaluate("S.tab = 'library'; render()")
+    c.ok(pg.evaluate(box + "('.libpage .libq')")[1] >= 44, "the program search box is full height")
+    pg.evaluate("S.tab = 'train'; S.sheet = { type: 'summary', dateLabel: currentDateLabel() }; render()")
+    pg.wait_for_timeout(500)
+    c.ok(pg.evaluate(box + "('[data-act=log-session]')")[3] <= 844, "Log this session is on screen when the summary opens")
+    c.ok(errs == [], "no page errors in the reach checks (%s)" % errs[:2])
+    ctx.close()
+
+
 def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
