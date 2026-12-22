@@ -1807,13 +1807,81 @@ def reach_checks(browser, url, c):
     ctx.close()
 
 
+def target_checks(browser, url, c):
+    # today's targets, the finish comparison and the calendar by week
+    ctx, pg, errs = fresh(browser, url)
+    got = pg.evaluate("""(() => { const T = (sets, reps, n, more) => {
+        const h = [{ week: '2026-10-26', sets: sets.map((s) => ({ w: s[0], r: s[1], d: true })) }];
+        const t = liftTargets(Object.assign({ kind: 'ex', name: 'Bench Press', reps: reps, sets: n, key: 'x' }, more), h, n);
+        return t && [t.up, t.sets.map((s) => s.w + 'x' + s.r).join(' ')]; };
+      return [
+        T([['115','10'],['115','9'],['115','8']], '6-10', 3),
+        T([['115','10'],['115','10'],['115','10']], '6-10', 3),
+        T([['112,5','8'],['112,5','8']], '8', 2),
+        T([['100','10'],['100','10']], '6-10', 3),
+        T([['100','5'],['110','3']], '5/3', 2, { repsPer: ['5', '3'] }),
+        T([['100','12']], 'to failure', 1),
+        T([['0','10']], '10', 1),
+        T([['','10']], '10', 1)]; })()""")
+    want = [[False, "115x10 115x10 115x9"], [True, "117,5x6 117,5x6 117,5x6"], [True, "115x8 115x8"],
+            [False, "100x10 100x10 100x10"], [True, "102,5x5 112,5x3"], [False, "100x13"], [False, "0x10"], None]
+    for g, w, what in zip(got, want, ("holds until every set is there", "goes up when every set is there", "keeps comma weights",
+                                      "a skipped set holds the weight", "reps set by set", "no rep target: one more rep",
+                                      "no weight: never adds any", "no weight written: no target")):
+        if g and w: g[1] = g[1].replace(".", ",")
+        c.ok(g == w, "targets: %s (%s)" % (what, g))
+    c.ok(pg.evaluate("""(() => { const s = (w, r) => ({ week: '2026-10-26', sets: [{ w: w, r: r, d: true }] });
+      const h = [s('60', '12'), s('100', '5')]; return lastSession(h, 5).sets[0].w + '/' + lastSession(h, 12).sets[0].w; })()""") == "100/60",
+         "a lift trained heavy and light in one week compares like with like")
+
+    # on the card: a tap logs the target; leaving the plan's weight drops the plan
+    pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex'); S.weekOff = -1; const wk = wkNow(); S.weekOff = 0;
+      const e = (S.log.weeks[wk] = {})[it.key] = { n: it.name };
+      for (let i = 0; i < setsFor(it); i++) e[i] = { d: true, w: '100', r: i ? '6' : '7' };
+      forgetWeekText(); S.openEx = it.key; render(); window.__k = it.key; })()""")
+    c.ok(pg.locator(".aim").count() == 1, "the open lift says what to aim for")
+    pg.locator(".detail .disc").first.click(); pg.wait_for_timeout(120)
+    c.ok(pg.evaluate("(({ w, r, d }) => [w, r, d])(entriesFor(__k)[0])") == ["100", "8", True], "a tap logs the target")
+    c.ok(pg.evaluate("[...document.querySelectorAll('.detail input[data-in=r]')][1].placeholder") == "7", "the next set shows its own target")
+    pg.evaluate("patch(__k, 0, { w: '90', r: '8', d: true }); render()")
+    got = pg.evaluate("[document.querySelectorAll('.aim').length, [...document.querySelectorAll('.detail input[data-in=w]')][1].placeholder]")
+    c.ok(got == [0, "90"], "after a weight change the sets follow it (%s)" % got)
+
+    # finish: against the last time
+    def finish(w, r):
+        pg.evaluate("([w, r]) => { patch(__k, 0, { w: w, r: r, d: true }); S.sheet = { type: 'summary', dateLabel: 'x' }; render(); }", [w, r])
+        return pg.evaluate("[document.querySelector('.sumdiff').textContent.replace(',', '.'), document.querySelectorAll('.sumhead').length]")
+    got = finish("102,5", "6")
+    c.ok(got == ["+2.5 kg", 1], "finish: a heavier top set counts as up (%s)" % got)
+    got = finish("95", "8")
+    c.ok(got[0].endswith("5 kg") and got[0][0] != "+" and got[1] == 0, "finish: lighter is said plainly, with no headline (%s)" % got)
+    pg.evaluate("S.sheet = null; S.openEx = null; setSetting({ nudge: false }); S.openEx = __k; render()")
+    c.ok(pg.locator(".aim").count() == 0, "targets go away with the setting off")
+
+    # calendar: 4 sessions in each of the last 3 weeks, 2 this week
+    pg.evaluate("""(() => { const s = S.log.sessions = {}; const day = new Date(); day.setDate(day.getDate() - (day.getDay() + 6) % 7);
+      for (let k = 0; k < 5; k++) { const m = new Date(day); m.setDate(m.getDate() - 7 * k); const wk = ymd(m); s[wk] = {};
+        for (let j = 0; j < (k === 0 ? 2 : k === 4 ? 3 : 4); j++) { const d = new Date(m); d.setDate(d.getDate() + j);
+          s[wk][activeProgram().id + ':d' + j] = { at: ymd(d) + 'T10:00:00Z', d: ymd(d), sets: 5, volume: 1000 + j, pn: 'P', dn: 'D', gg: 0 }; } }
+      forgetWeekText(); S.tab = 'profile'; S.page = 'calendar'; S.calV = null; render(); })()""")
+    got = pg.evaluate("[...document.querySelectorAll('.wkstat b')].map((x) => x.textContent).concat(document.querySelector('.wkgoal').textContent)")
+    c.ok(got == ["3 weeks", "17", "2 more this week keeps the run2/4"], "calendar: the run of 4-session weeks (%s)" % got)
+    c.ok(pg.locator(".wkd.full, .wkd.lite").count() == 17, "calendar: one square per training day")
+    pg.locator(".wkd.full, .wkd.lite").first.click(); pg.wait_for_timeout(120)
+    c.ok(pg.locator(".caldetail [data-act=sess-open]").count() == 1, "calendar: tapping a day opens it")
+    pg.click("[data-act=cal-view][data-k=month]"); pg.wait_for_timeout(120)
+    c.ok(pg.locator(".cal .cald").count() > 27, "calendar: the month view is still there")
+    c.ok(errs == [], "no page errors in the target checks (%s)" % errs[:2])
+    ctx.close()
+
+
 def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks, target_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
