@@ -764,6 +764,18 @@ def parser_checks(browser, url, c):
         c.ok(nt[0] == "Back Focus Session" and nt[1] == ["# BACK \u2013 WIDTH & HEAVY DENSITY", "Lat Pulldown|4|8",
              "# CHEST \u2013 STRETCH & FINISHER", "Pec Deck Flyes|3|12", "# Final Back Pump", "Pullover|2|15"],
              "blocks without a time head their lifts (%s)" % nt[:2])
+    # a numbered list whose line breaks were lost in the copy
+    gl = pg.evaluate(read, "BACK & CHEST \u2013 BACK DOMINANT Seth-inspired bodybuilding session Duration: 1 hour 30 minutes of work\n\n"
+        "BACK \u2013 HEAVY THICKNESS\n\nT-bar row \u2013 3 \u00d7 8\u201310\n\n"
+        "CHEST \u2013 HEAVY PRESSING 4. Incline press \u2013 3 \u00d7 8\u201310 5. Flat press \u2013 3 \u00d7 8\u201312\n\n"
+        "BACK \u2013 WIDTH 6. Lat pulldown \u2013 2 \u00d7 12\u201315 each arm\n\n"
+        "REST PERIODS:\n\nHeavy compound movements: 120 seconds\n\nTOTAL:\n\nBack: 17 working sets.\n")
+    c.ok(gl == ["BACK & CHEST \u2013 BACK DOMINANT", ["# BACK \u2013 HEAVY THICKNESS", "T-bar row|3|8\u201310", "# CHEST \u2013 HEAVY PRESSING",
+         "Incline press|3|8\u201310", "Flat press|3|8\u201312", "# BACK \u2013 WIDTH", "Lat pulldown|2|12\u201315 each arm"], [],
+         ["Intro", "REST PERIODS", "TOTAL"]], "lifts run onto their headings are split out (%s)" % gl)
+    same = pg.evaluate("""(ls) => ls.map((l) => unglue([l]).length)""",
+        ["Bench Press 4x8 at 80. Then rest", "Squat 5x5 2. Keep the back tight", "Rest 90 sec, week 2. Add weight", "1. Bench Press 4x8"])
+    c.ok(same == [1, 1, 1, 1], "ordinary lines with a number in them are left whole (%s)" % same)
     # a chat table copied one cell per line, with cues between the blocks
     want = ["# Chest \u2013 Heavy foundation", "Incline Smith Machine Press|4|6\u201310", "Flat Dumbbell Press|3|8\u201312",
             "Weighted Chest Dips|3|8\u201312", "# Chest \u2013 Isolation & stretch", "Incline Cable Fly|3|12\u201315",
