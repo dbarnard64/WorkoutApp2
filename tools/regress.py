@@ -18,6 +18,7 @@ the run page without blocking a deliberate redesign.
 """
 
 import base64
+import gzip
 import json
 import os
 import re
@@ -921,6 +922,20 @@ def sw_checks(browser, url, c):
         pg.evaluate("checkStoredBuild()"); pg.wait_for_timeout(500)
         c.ok(not pg.evaluate("updateReady"), "sw: a rollback is not offered (%r)" % pg.evaluate("updateReady"))
 
+        # form library files are fetched once per ?v=, apart from the page
+        os.makedirs(root + "/form/c", exist_ok=True)
+        FF = "async (v) => (await fetch('form/c/x.gz?v=' + v)).text()"
+        FK = "async () => (await (await caches.open('ironlog-form')).keys()).map(r => r.url.split('/form/')[1])"
+        open(root + "/form/c/x.gz", "w").write("one")
+        pg.evaluate(FF, 1)
+        until(FK, ["c/x.gz?v=1"])
+        open(root + "/form/c/x.gz", "w").write("two")
+        c.ok(pg.evaluate(FF, 1) == "one", "sw: a form file is opened from the phone once fetched")
+        c.ok(pg.evaluate(FF, 2) == "two", "sw: a new form version is fetched")
+        got = until(FK, ["c/x.gz?v=2"])
+        c.ok(got == ["c/x.gz?v=2"], "sw: and replaces the old one (%s)" % got)
+        c.ok(pg.evaluate(KEYS) == ["/" + name], "sw: form files stay out of the page's store")
+
         # a page cut short is never stored; the app still opens offline
         serve("2026.12.10.1", cut=True)
         pg.reload(wait_until="load"); pg.wait_for_timeout(3000)  # nothing to poll for: it must not change
@@ -1766,8 +1781,8 @@ def layout_checks(browser, url, c):
     # Profile, Settings and Style as grouped in 2026.12.09.1
     ctx, pg, errs = fresh(browser, url)
     pg.evaluate("S.tab = 'profile'; S.page = null; render()")
-    c.ok(pg.locator(".tgrid .tile").count() == 4 and pg.locator(".glist [data-p=settings]").count() == 1,
-         "profile: four training tiles, Style and Settings in the app list")
+    c.ok(pg.locator(".tgrid .tile").count() == 5 and pg.locator(".glist [data-p=settings]").count() == 1,
+         "profile: four training tiles and the form library, Style and Settings in the app list")
     c.ok(pg.locator(".rk-stat").count() == 3, "profile: sessions, this week and PBs sit in the rank card")
     c.ok(pg.locator(".bkdue").count() == 0, "profile: no backup prompt with nothing logged")
     pg.evaluate("""(() => { const it = currentDay().items.find((x) => x.kind === 'ex');
@@ -1887,13 +1902,115 @@ def target_checks(browser, url, c):
     ctx.close()
 
 
+def form_checks(browser, url, c):
+    """The form library: files whole, names matched, a wrong match corrected."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "form")
+    lifts = json.load(open(os.path.join(root, "lifts.json"), encoding="utf-8"))
+
+    # every lift has its movement, and everything that movement asks for
+    def header(path):
+        with gzip.open(os.path.join(root, path)) as fh:
+            head = fh.read(8)
+            size = int.from_bytes(head[4:], "little")
+            return head[:4] == b"TTF1" and json.loads(fh.read(size - 8))
+    missing = []
+    for l in lifts:
+        try:
+            h = header("c/%s.gz" % l[1])
+            need = ["r/" + h["rig"]] + ["e/" + x for x in [h.get("prop"), h.get("stationary")] if x]
+            need += ["e/" + x[0] for x in h.get("pieces", [])] + ["e/" + x for x in h.get("rigid", [])]
+            missing += [x for x in need if not os.path.exists(os.path.join(root, x + ".gz"))]
+        except Exception as e:
+            missing.append("%s (%s)" % (l[1], e))
+    c.ok(len(lifts) == 682 and not missing, "form: all 682 lifts have their files (%s)" % missing[:3])
+    c.ok(all(os.path.exists(os.path.join(root, "s%d.webp" % i)) for i in range(7)), "form: the pictures are there")
+
+    ctx, pg, errs = fresh(browser, url)
+    # the build under test may be served from src/, which has no form/ beside it
+    down = {"on": False}
+    def give(route):
+        path = os.path.join(root, *route.request.url.split("/form/")[1].split("?")[0].split("/"))
+        if down["on"] or not os.path.exists(path):
+            return route.abort()
+        kind = {"js": "text/javascript", "json": "application/json", "jpg": "image/jpeg", "webp": "image/webp"}
+        route.fulfill(body=open(path, "rb").read(), content_type=kind.get(path.split(".")[-1], "application/gzip"))
+    pg.route("**/form/**", give)
+
+    pg.evaluate("S.tab = 'profile'; S.page = null; render()")
+    pg.click("[data-act=page][data-p=forms]")
+    pg.wait_for_selector(".frow")
+    c.ok("633 lifts" in pg.inner_text("#formlist").lower() and "in your program" in pg.inner_text("#formlist").lower(),
+         "form: the library lists the gym lifts, yours first")
+    c.ok(pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), "form: the library fits the screen")
+    bad = pg.evaluate("Object.keys(FORM_MATCH).filter((id) => !formById[id])")
+    c.ok(bad == [], "form: every match points at a real lift (%s)" % bad)
+    bad = pg.evaluate("""(() => { const a = {}, d = []; Object.keys(FORM_MATCH).forEach((id) => FORM_MATCH[id].split('|').forEach((x) => {
+      const k = nn(x); if (a[k] && a[k] !== id) d.push(x); a[k] = id;
+      const l = formList.find((q) => q.k === k); if (l && l.id !== id) d.push(x + ' is ' + l.name); })); return d; })()""")
+    c.ok(bad == [], "form: no name is matched two ways (%s)" % bad)
+    got = pg.evaluate("""['Pec deck', 'Reverse Pec Deck', 'Deadlift (Weeks 1,3,5,7)', 'Farmer carries', 'Dumbbell RDL', 'Incline cable fly', 'Smith Machine Press', 'High-to-Low Cable Fly', 'Low-to-High Cable Fly'].map(formIdFor)""")
+    c.ok(got == ["machine-pec-fly", "reverse-pec-deck", "barbell-deadlift", "dumbbell-farmer-carry", None, None, None, "cable-high-to-low-fly", "cable-low-to-high-fly"],
+         "form: known names match, unsure ones ask (%s)" % got)
+    for q, want in (("pec deck", "Machine Pec Fly"), ("back squat", "Barbell Squat"), ("rdl", "Barbell Romanian Deadlift"), ("pull down", None)):
+        pg.fill(".formq", q); pg.wait_for_timeout(60)
+        got = pg.locator(".frow b").first.text_content() if pg.locator(".frow").count() else ""
+        c.ok(got == want if want else "ull" in got, "form: searching %s finds it (%s)" % (q, got))
+    pg.fill(".formq", "zzz"); pg.wait_for_timeout(60)
+    c.ok(pg.locator(".frow").count() == 0 and "Nothing matches" in pg.inner_text("#formlist"), "form: an empty search says so")
+    pg.fill(".formq", "")
+    pg.click(".fchips [data-g=Legs]"); pg.wait_for_timeout(60)
+    c.ok(0 < pg.evaluate("document.querySelectorAll('.frow').length") < 300, "form: a muscle narrows the list")
+
+    # from a workout: right lift, then a correction that sticks
+    pg.evaluate("""S.tab = 'train'; S.dayIdx = 0; window.__it = currentDay().items.find((x) => x.kind === 'ex'); S.openEx = __it.key; render()""")
+    c.ok(pg.locator(".exctl [data-act=form-show]").count() == 1, "form: the open lift has a Form button")
+    before = pg.evaluate("JSON.stringify(S.log.weeks)")
+    pg.click("[data-act=form-show]"); pg.wait_for_timeout(150)
+    c.ok(pg.text_content("#fx-t") == "Barbell Incline Bench Press", "form: it opens on that lift")
+    if pg.evaluate("!!document.createElement('canvas').getContext('webgl2')"):
+        pg.wait_for_function("document.querySelector('#formbox .fmsg').hidden", timeout=30000)
+        c.ok(pg.evaluate("FX.player.frames > 0 && FX.player.playing"), "form: the 3D plays")
+        pg.locator(".fforms button").nth(1).click(); pg.wait_for_timeout(100)
+        c.ok(pg.evaluate("FX.player.wrong === true"), "form: a mistake can be shown")
+    else:
+        c.warn("form: no WebGL in this browser, the 3D itself was not tried")
+    pg.click("[data-act=form-wrong]"); pg.wait_for_timeout(100)
+    c.ok(pg.evaluate("[...document.querySelectorAll('.fpl .frow')].slice(0, 5).every((x) => x.dataset.id !== 'barbell-incline-bench-press')"),
+         "form: closest matches leave out the wrong one")
+    pg.fill("#formbox .formq", "smith incline"); pg.wait_for_timeout(80)
+    pg.locator(".fpl .frow").first.click(); pg.wait_for_timeout(80)
+    pg.click("[data-act=form-use]"); pg.click("[data-act=form-close]"); pg.wait_for_timeout(500)
+    c.ok(pg.evaluate("document.getElementById('formbox').hidden"), "form: closes")
+    pg.reload(wait_until="load"); pg.wait_for_timeout(900)
+    got = pg.evaluate("[formIdFor('Incline Barbell Press'), formIdFor('Barbell Incline Press'), JSON.stringify(S.log.weeks)]")
+    c.ok(got[:2] == ["smith-machine-incline-bench-press"] * 2, "form: the correction is kept, however the name is written (%s)" % got[:2])
+    c.ok(got[2] == before, "form: a correction never touches logged sets")
+    pg.evaluate("S.log.forms = {}; formFor('Incline Barbell Press')"); pg.wait_for_selector("#fx-view:not([hidden])")
+    pg.click("[data-act=form-wrong]"); pg.click("[data-act=form-none]")
+    c.ok(pg.evaluate("formIdFor('Incline Barbell Press')") == "", "form: no lift fits is remembered")
+    pg.evaluate("formFor('Incline Barbell Press')"); pg.wait_for_timeout(100)
+    c.ok(pg.text_content("#fx-t") == "Pick the right form", "form: and can still be changed later")
+    pg.keyboard.press("Escape")
+    c.ok(errs == [], "no page errors in the form checks (%s)" % errs[:2])
+
+    # no signal and nothing stored
+    pg.reload(wait_until="load"); pg.wait_for_timeout(900)
+    down["on"] = True
+    pg.evaluate("S.tab = 'profile'; S.page = 'forms'; render()")
+    pg.wait_for_selector("[data-act=form-retry]")
+    down["on"] = False
+    pg.click("[data-act=form-retry]"); pg.wait_for_selector(".frow")
+    c.ok(True, "form: a list that failed to load can be tried again")
+    ctx.close()
+
+
 def run(url, engine="chromium"):
     from playwright.sync_api import sync_playwright
 
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks, target_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks, target_checks, form_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check

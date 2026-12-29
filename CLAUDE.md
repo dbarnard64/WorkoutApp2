@@ -35,6 +35,8 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings â
 
 10. Levels & ranks (from 2026.12.09.1, "The Forge"): XP is computed from the log by `progressState()` (cached per week via `weekPart('xp', ...)`) and never stored, so edits move the level both ways. Only `settings().xpSeen` (last stage celebrated) is saved. XP rules live in `XP`; level cost 1000 + 50L; a stage every 3 levels, 18 stages over 6 `RANKS`, prestige stars after. Hand-entered PBs earn nothing. Week bonus = 4th logged session in a calendar week. Medals (`medalState()`, 15 medals / 31 tiers) are computed the same way; `settings().medalSeen` ({id: tier}) is the only stored part. `progressState()` is memoized until `forgetWeekText()` â€” call it after mutating `S.log` directly in tests. `regress.py` xp_checks / medal_checks pin the rules.
 
+11. Form library (from 2026.12.29.1): 3D demos of 682 lifts in `form/` (81 MB, loaded one lift at a time; see `tools/form3d/README.md`). `sw.js` keeps each file for good in its own cache `ironlog-form`, so after changing anything in `form/` bump `FORM_V` in the app. Which demo belongs to a lift: `S.log.forms` (the user's correction, keyed by `nn()`, "" = none fits), then `FORM_MATCH`, then an identical name; never guess, ask. A new `nn()` version must rekey `S.log.forms` too. The viewer (`#formbox`) lives outside `#app`, so `render()` never restarts it. `src/` alone is not enough to publish this: `form/` and `sw.js` must be on `main` as well.
+
 ## Product rules (from Dylan)
 
 - UI changes only unless he asks: don't change functionality or interactions without flagging and asking first.

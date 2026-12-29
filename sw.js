@@ -17,6 +17,30 @@
 const CACHE = "ironlog-v3";
 const TIMEOUT = 4000;
 
+/* The form library (form/) never changes under an address: a changed file gets
+   a new ?v=. So each file is fetched once, kept, and opened from the phone
+   after that. Kept apart from the page so neither can clear the other. */
+const FORM = "ironlog-form";
+function formFile(req) {
+  const path = new URL(req.url).pathname;
+  return caches.open(FORM).then(function (c) {
+    return c.match(req.url).then(function (hit) {
+      if (hit) return hit;
+      return fetch(req).then(function (res) {
+        if (!res || res.status !== 200) return res;
+        const copy = res.clone();
+        const done = c.keys().then(function (ks) {
+          return Promise.all(ks.filter(function (k) {
+            return new URL(k.url).pathname === path;
+          }).map(function (k) { return c.delete(k); }));
+        }).then(function () { return c.put(req.url, copy); });
+        /* a full phone must not stop the lift from playing */
+        return { res: res, done: done.catch(function () {}) };
+      });
+    });
+  });
+}
+
 /* A page cut short by a dropped connection still arrives with status 200.
    Storing a half-written file leaves the app broken on the next launch with a
    bare "Script error", so only a page that reached its closing tag is kept. */
@@ -132,7 +156,7 @@ self.addEventListener("activate", function (e) {
         return Promise.all(
           ks
             .filter(function (k) {
-              return k !== CACHE;
+              return k !== CACHE && k !== FORM;
             })
             .map(function (k) {
               return caches.delete(k);
@@ -148,6 +172,14 @@ self.addEventListener("activate", function (e) {
 self.addEventListener("fetch", function (e) {
   const req = e.request;
   if (req.method !== "GET") return;
+
+  const u = new URL(req.url);
+  if (u.origin === self.location.origin && /\/form\/[^?]+\.(gz|js|json|jpg|webp)$/.test(u.pathname)) {
+    const got = formFile(req);
+    e.waitUntil(got.then(function (x) { return x && x.done; }, function () {}));
+    e.respondWith(got.then(function (x) { return x && x.res ? x.res : x; }));
+    return;
+  }
 
   /* Anything that is not the page keeps the old behaviour: network first,
      stored copy if the network is slow or gone. */
