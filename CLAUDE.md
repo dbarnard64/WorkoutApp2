@@ -37,6 +37,8 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings â
 
 11. Form library (from 2026.12.29.1): 3D demos of 682 lifts in `form/` (81 MB, loaded one lift at a time; see `tools/form3d/README.md`). `sw.js` keeps each file for good in its own cache `ironlog-form`, so after changing anything in `form/` bump `FORM_V` in the app. Which demo belongs to a lift: `S.log.forms` (the user's correction, keyed by `nn()`, "" = none fits), then `FORM_MATCH`, then an identical name; never guess, ask. A new `nn()` version must rekey `S.log.forms` too. The viewer (`#formbox`) lives outside `#app`, so `render()` never restarts it. `src/` alone is not enough to publish this: `form/` and `sw.js` must be on `main` as well.
 
+12. Removed lifts (from 2027.01.01.2): a program lift keeps its entry with `rm` = date and its sets moved to `rmx`; an added or swapped-in lift (`...aN` slot) is replaced by `{rm, rmx: <whole entry>}`. Put back restores either. Anything that rewrites every stored set (like `convertAll`) must cover `rmx` too; anything that counts sets must not.
+
 ## Product rules (from Dylan)
 
 - UI changes only unless he asks: don't change functionality or interactions without flagging and asking first.

@@ -395,6 +395,19 @@ def remove_and_grab_checks(browser, url, c):
     c.ok(pg.locator('[data-act=ex-restore][data-key="%s"]' % k).count() == 1, "Removed today list offers Put back")
     pg.locator('[data-act=ex-restore][data-key="%s"]' % k).click(); pg.wait_for_timeout(150)
     c.ok(pg.locator('.card-top[data-key="%s"]' % k).count() == 1, "Put back restores the lift")
+    # the same with sets on it: they count nowhere while removed, then come back
+    pg.evaluate("window.confirm = () => true; window.__n = currentDay().items.find((x) => x.key === %s).name; patch(%s, 0, { w: '62,5', r: '8', d: true }); patch(%s, 1, { w: '60', r: '9' }); S.openEx = %s; render()" % ((json.dumps(k),) * 4))
+    sets = "JSON.stringify([0, 1].map((i) => (S.log.weeks[wkNow()][%s] || {})[i]))" % json.dumps(k)
+    before = pg.evaluate(sets)
+    pg.locator('[data-act=ex-remove][data-key="%s"]' % k).click(); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("[dayProgress(currentDay()).done, (historyIndex()[nn(__n)] || []).length, bestIndex(null)[nn(__n)] || null]") == [0, 0, None],
+         "a removed lift's sets count nowhere")
+    pg.wait_for_timeout(400); pg.reload(wait_until="load"); pg.wait_for_timeout(900)
+    pg.evaluate("convertAll('lb')")
+    c.ok(pg.evaluate("S.log.weeks[wkNow()][%s].rmx[0].w" % json.dumps(k)) == "138", "changing units converts the sets of a removed lift")
+    pg.evaluate("convertAll('kg'); render()")
+    pg.locator('[data-act=ex-restore][data-key="%s"]' % k).click(); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate(sets) == before and pg.evaluate("!S.log.weeks[wkNow()][%s].rmx" % json.dumps(k)), "Put back returns the sets too (%s)" % pg.evaluate(sets))
     c.ok(errs == [], "no page errors around Remove")
     ctx.close()
     # A grab-and-go done Monday and opened again Wednesday starts clean,
