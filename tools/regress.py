@@ -1971,6 +1971,38 @@ def muscle_checks(browser, url, c):
     need = pg.evaluate("['f', 'b'].flatMap((f) => [f].concat(MK_MUS.filter((m) => mkHas(f, m)).map((m) => f + '-' + m)))")
     c.ok(len(need) > 20 and all(os.path.exists(os.path.join(root, "b", n + ".webp")) for n in need), "muscles: the body pictures are there")
 
+    # parts of a muscle: alone and beside every other muscle
+    bad = pg.evaluate("""(() => { const M = Object.keys(MK.MUS), bad = {}, no = (k, o) => { (bad[k] = bad[k] || []).push(JSON.stringify(o)); };
+      Object.keys(MK.PART).forEach((m) => { const P = Object.keys(MK.PART[m]); P.map((p) => [p]).concat([P]).forEach((ps) => M.forEach((m2) => [45, 60, 90].forEach((time) => ['heavy', 'hybrid'].forEach((type) => [false, true].forEach((home) => {
+        const muscles = m2 === m ? [m] : [m2, m], o = { muscles, parts: { [m]: ps }, type, time, home }, w = MK.build(o), x = w.lifts, a = x.filter((l) => l.m === m);
+        const rest = a.filter((l) => /^Rest of/.test(l.sec)).length, heads = x.map((l) => l.sec).filter((s, i, t) => s !== t[i - 1]);
+        if (ps.length === 1 && w.missed.length) no('left out', o);
+        if (!a.length || /^Rest of/.test(a[0].sec) || rest > a.length - rest) no('the part is not the focus', o);
+        if (x.some((l) => !l.sec) || new Set(heads).size < heads.length) no('headings', o);
+        if (new Set(x.map((l) => l.slot)).size < x.length) no('a movement twice', o);
+        if (x.filter((l) => l.back === 2).length > 1 || x.reduce((t, l) => t + l.back, 0) > 3) no('lower back', o);
+        if (w.minutes > time || (home && x.some((l) => !l.home)) || x.some((l) => l.sets < 3 || l.sets > 4)) no('time, place or sets', o);
+        if (x.some((l) => { const h = type === 'heavy' || l.comp; return h ? l.reps[0] < 6 || l.reps[1] > 10 : l.reps[0] < 10 || l.reps[1] > 15; })) no('reps', o);
+      }))))); }); return Object.keys(bad).map((k) => k + ' x' + bad[k].length + ' ' + bad[k][0]); })()""")
+    c.ok(bad == [], "parts: every workout puts the chosen part first (%s)" % bad[:3])
+    c.ok(pg.evaluate("Object.keys(MK.PART).every((m) => Object.keys(MK.PART[m]).every((k) => ['f', 'b'].some((f) => mkClip(m, [k], f) !== undefined)))")
+         and pg.evaluate("Object.keys(MK.SLOTS).every((s) => MK_SLOT_OF[s])"), "parts: each one shows on the body, each movement has a muscle")
+    lost = pg.evaluate("""(() => { const L = []; Object.keys(MK.MUS).forEach((m) => { L.push(mkMus(m), 'Rest of ' + mkMus(m)); Object.values(MK.PART[m] || {}).forEach((x) => L.push(x[0])); });
+      return L.filter((a) => L.some((b) => { const d = parseProgram(a + ' Hybrid\\n\\n' + a.toUpperCase() + ':\\nBarbell Curl \\u2013 3 \\u00d7 8\\u201310\\n\\n' + b.toUpperCase() + ':\\nLat Pulldown \\u2013 3 \\u00d7 8\\u201310').days;
+        return d.length !== 1 || d[0].items.map((x) => x.kind).join() !== 'sec,ex,sec,ex'; })); })()""")
+    c.ok(lost == [], "parts: every heading reads back as a heading (%s)" % lost[:3])
+    pg.evaluate("S.tab = 'library'; S.libTab = 'workouts'; mkOpen(null); render()")
+    pg.click("[data-act=mk-m][data-m=chest]"); pg.click("[data-act=mk-p][data-k=upper]")
+    c.ok(pg.evaluate("S.sheet.parts.chest") == ["upper"] and "polygon" in pg.evaluate("document.querySelector('.mkfig[data-f=f] i[data-m=chest]').style.clipPath"), "parts: the body lights up that part only")
+    pg.click("[data-act=mk-k][data-k=hybrid]")
+    c.ok("polygon" in pg.evaluate("document.querySelector('.mkfig[data-f=f] i[data-m=chest]').style.clipPath"), "parts: changing the day keeps it lit")
+    pg.click("[data-act=mk-m][data-m=triceps]"); pg.click("[data-act=mk-build]")
+    c.ok(pg.locator(".mksec").all_text_contents() == ["Upper chest", "Triceps"] and "Incline" in pg.locator(".mkl b").first.text_content(), "parts: the workout has a heading for each")
+    pg.click("[data-act=mk-save]"); pg.wait_for_timeout(100)
+    got = pg.evaluate("(() => { const p = S.programs[S.programs.length - 1]; return [isSingle(p), p.title, parseProgram(p.raw).days[0].items.filter((x) => x.kind === 'sec').map((x) => x.label)]; })()")
+    c.ok(got == [True, "Upper chest & Triceps Hybrid", ["UPPER CHEST", "TRICEPS"]], "parts: and the saved workout keeps them (%s)" % got)
+    pg.evaluate("S.programs.pop(); persist()")
+
     # a lift already logged comes back under the name it was logged with
     pg.evaluate("""S.log.weeks['2020-01-06'] = { 'pX:d0e0': { n: 'Pec Deck', 0: { w: '60', r: '12', d: true } } }; persist();
       S.tab = 'library'; S.libTab = 'workouts'; render()""")
