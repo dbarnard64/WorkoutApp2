@@ -449,6 +449,29 @@ def remove_and_grab_checks(browser, url, c):
     c.ok(got["hist"] == 1, "the moved sets count once in history (%s)" % got["hist"])
     c.ok(got["undo"] and got["btn"] == 0, "the move keeps an undo and the offer goes")
     c.ok(errs == [], "no page errors bringing in a grab-and-go run")
+
+    # Remove on a lift of the swapped-in workout: Put back returns it, sets and all
+    got = pg.evaluate("""(() => { window.__d = () => dayExtras(currentDayIndex()).map((x) => x.name);
+      window.__ks = dayExtras(currentDayIndex()).map((x) => x.key); S.openEx = __ks[0]; render();
+      return [JSON.stringify(S.log.weeks[wkNow()][__ks[0]]), dayProgress(currentDay()).done]; })()""")
+    pg.evaluate("window.confirm = () => true")
+    pg.locator("[data-act=extra-remove]").first.click(); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("__d()") == ["Cable Row"] and pg.locator("[data-act=extra-restore]").count() == 1,
+         "swapped day: a removed lift goes to Removed today")
+    c.ok(pg.evaluate("[dayProgress(currentDay()).done, (historyIndex()[nn('Lat Pulldown')] || []).length]") == [1, 0],
+         "swapped day: a removed lift counts nowhere")
+    pg.wait_for_timeout(400); pg.reload(wait_until="load"); pg.wait_for_timeout(900)
+    pg.evaluate("S.tab = 'train'; S.weekOff = 0; S.dayIdx = 3; S.sheet = null; render()")
+    pg.evaluate("convertAll('lb'); convertAll('kg'); render()")
+    pg.locator("[data-act=extra-restore]").click(); pg.wait_for_timeout(150)
+    now = pg.evaluate("(() => { const d = dayExtras(currentDayIndex()); return [JSON.stringify(S.log.weeks[wkNow()][d[0].key]), dayProgress(currentDay()).done, d.map((x) => x.name)]; })()")
+    c.ok(now == got + [["Lat Pulldown", "Cable Row"]], "swapped day: Put back returns it with its sets, in its place, after a reload (%s)" % now)
+    pg.evaluate("S.openEx = dayExtras(currentDayIndex())[1].key; window.confirm = () => true; render()")
+    pg.locator("[data-act=extra-remove]").first.click(); pg.wait_for_timeout(150)
+    pg.locator("[data-act=dayswap-off]").first.click(); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("daySwap(currentDay()) === null && goneExtras(currentDayIndex()).length === 0"),
+         "swapped day: going back to the program clears its removed lifts")
+    c.ok(errs == [], "no page errors removing a swapped-in lift (%s)" % errs[:2])
     ctx.close()
 
 
