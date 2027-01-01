@@ -39,6 +39,8 @@ Build stamp format `YYYY.MM.DD.N`, in `<meta name="build">`. Shown in Settings â
 
 12. Removed lifts (from 2027.01.01.2): a program lift keeps its entry with `rm` = date and its sets moved to `rmx`; an added or swapped-in lift (`...aN` slot) is replaced by `{rm, rmx: <whole entry>}`. Put back restores either. Anything that rewrites every stored set (like `convertAll`) must cover `rmx` too; anything that counts sets must not.
 
+13. Build from muscles (from 2027.01.01.3): `MK` is the picker, 111 lifts sorted by hand into movement slots; a workout never uses a slot twice, has at most one lift that is hard on the lower back, and keeps Dylan's ranges (Heavy 6-10, Volume 10-15, Hybrid big lifts 6-10 and the rest 10-15, always 3-4 sets). `regress.py` muscle_checks pins these for every mix. Lifts already logged are used under the name they were logged with, so history and targets carry over. Body pictures are `form/b/`; only the last choices are stored (`settings().mk`).
+
 ## Product rules (from Dylan)
 
 - UI changes only unless he asks: don't change functionality or interactions without flagging and asking first.

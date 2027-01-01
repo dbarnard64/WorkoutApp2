@@ -2,7 +2,8 @@ Form library: what it is made from
 
 Exercises, movements, body and player: talktofit-3d-exercises
 https://github.com/cihataykas/talktofit-3d-exercises
-Changed for Iron Log: files repacked, male body only, gripping hands reshaped.
+Changed for Iron Log: files repacked, male body only, gripping hands reshaped,
+body map pictures (b/) drawn from the body.
 
 MIT License
 

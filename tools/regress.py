@@ -1938,6 +1938,92 @@ def target_checks(browser, url, c):
     ctx.close()
 
 
+def muscle_checks(browser, url, c):
+    """Build from muscles: the picker's rules, then both ways in."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "form")
+    lifts = json.load(open(os.path.join(root, "lifts.json"), encoding="utf-8"))
+    ctx, pg, errs = fresh(browser, url)
+    def give(route):
+        path = os.path.join(root, *route.request.url.split("/form/")[1].split("?")[0].split("/"))
+        return route.fulfill(body=open(path, "rb").read(), content_type="application/json" if path.endswith("json") else "image/webp") if os.path.exists(path) else route.abort()
+    pg.route("**/form/**", give)
+
+    # every mix of up to three muscles, each kind, time and place
+    bad = pg.evaluate("""(() => { const M = Object.keys(MK.MUS), bad = {}, no = (k, o) => { (bad[k] = bad[k] || []).push(JSON.stringify(o)); };
+      const sets = []; const rec = (s, a) => { if (a.length) sets.push(a); if (a.length < 3) for (let i = s; i < M.length; i++) rec(i + 1, a.concat(M[i])); }; rec(0, []);
+      sets.forEach((muscles) => ['heavy', 'volume', 'hybrid'].forEach((type) => [45, 60, 75, 90].forEach((time) => [false, true].forEach((home) => {
+        const o = { muscles, type, time, home }, w = MK.build(o), x = w.lifts;
+        if (!x.length) no('empty', o);
+        if (new Set(x.map((l) => l.slot)).size < x.length) no('a movement twice', o);
+        if (x.some((l) => l.sets < 3 || l.sets > 4)) no('sets', o);
+        if (x.some((l) => { const h = type === 'heavy' || (type === 'hybrid' && l.comp); return h ? l.reps[0] < 6 || l.reps[1] > 10 : l.reps[0] < 10 || l.reps[1] > 15; })) no('reps', o);
+        if (x.filter((l) => l.back === 2).length > 1 || x.reduce((t, l) => t + l.back, 0) > 3) no('lower back', o);
+        if (x.some((l, i) => i && l.comp && !x[i - 1].comp)) no('a small lift before a big one', o);
+        if (w.minutes > time) no('too long', o);
+        if (home && x.some((l) => !l.home)) no('not at home', o);
+        if (muscles.length < 3 && w.missed.length) no('a muscle left out', o);
+      })))); return Object.keys(bad).map((k) => k + ' x' + bad[k].length + ' ' + bad[k][0]); })()""")
+    c.ok(bad == [], "muscles: every workout keeps the rules (%s)" % bad[:3])
+    names = pg.evaluate("MK_NAME")
+    wrong = [i for i, (n, at) in names.items() if at >= len(lifts) or lifts[at][:2] != [n, i]]
+    c.ok(wrong == [] and pg.evaluate("Object.keys(MK.LIFT).every((i) => MK_NAME[i])"), "muscles: names and pictures match the form library (%s)" % wrong[:3])
+    c.ok(pg.evaluate("Object.values(MK_NAME).filter((x) => !mkReads(x[0]))") == [], "muscles: every lift name reads back as written")
+    need = pg.evaluate("['f', 'b'].flatMap((f) => [f].concat(MK_MUS.filter((m) => mkHas(f, m)).map((m) => f + '-' + m)))")
+    c.ok(len(need) > 20 and all(os.path.exists(os.path.join(root, "b", n + ".webp")) for n in need), "muscles: the body pictures are there")
+
+    # a lift already logged comes back under the name it was logged with
+    pg.evaluate("""S.log.weeks['2020-01-06'] = { 'pX:d0e0': { n: 'Pec Deck', 0: { w: '60', r: '12', d: true } } }; persist();
+      S.tab = 'library'; S.libTab = 'workouts'; render()""")
+    pg.click("[data-act=muscles-open]")
+    c.ok(pg.locator("[data-act=mk-build]").is_disabled(), "muscles: nothing to build before a muscle is chosen")
+    def tap(f, x, y):
+        r = pg.locator(".mkfig[data-f=%s]" % f).bounding_box()
+        pg.mouse.click(r["x"] + r["width"] * x, r["y"] + r["height"] * y)
+    tap("f", .5, .23); tap("b", .18, .3)
+    c.ok(pg.evaluate("S.sheet.muscles") == ["chest", "triceps"] and pg.locator(".mkm .on").count() == 2, "muscles: tapping the body picks them")
+    pg.click("[data-act=mk-m][data-m=triceps]")
+    c.ok(pg.evaluate("S.sheet.muscles") == ["chest"] and pg.locator(".mkfig i.on").count() == 1, "muscles: a button takes one off the body too")
+    tap("b", .18, .3)
+    pg.click("[data-act=mk-t][data-k='90']"); pg.click("[data-act=mk-k][data-k=volume]")
+    c.ok(pg.evaluate("[settings().mk.time, settings().mk.kind, S.sheet.muscles.length]") == [90, "volume", 2], "muscles: the kind of day and time are remembered")
+    pg.click("[data-act=mk-build]")
+    shown = pg.locator(".mkl b").all_text_contents()
+    c.ok(len(shown) == 8 and "Pec Deck" in shown, "muscles: 90 minutes, and a logged lift keeps its own name (%s)" % shown)
+    c.ok(pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), "muscles: it fits the screen")
+    pg.locator("[data-act=mk-lift]").nth(1).click()
+    to = pg.locator("[data-act=mk-to] b").first.text_content(); pg.locator("[data-act=mk-to]").first.click()
+    c.ok(pg.locator(".mkl b").nth(1).text_content() == to, "muscles: a lift can be swapped")
+    before = pg.locator(".mkl b").all_text_contents()
+    pg.locator("[data-act=mk-lift]").nth(2).click(); pg.click("[data-act=mk-rm]")
+    c.ok(pg.locator(".mkl").count() == 7, "muscles: a lift can be removed")
+    pg.click("[data-act=mk-un]")
+    c.ok(pg.locator(".mkl b").all_text_contents() == before, "muscles: and put back in its place")
+    pg.click("[data-act=mk-mix]")
+    c.ok(pg.locator(".mkl b").all_text_contents() != before, "muscles: a different mix is different")
+    pg.locator("[data-act=mk-lift]").nth(0).click(); pg.click("[data-act=mk-rm]")
+    want = pg.locator(".mkl b").all_text_contents()
+    n = pg.evaluate("S.programs.length")
+    pg.click("[data-act=mk-save]"); pg.wait_for_timeout(100)
+    got = pg.evaluate("(() => { const p = S.programs[S.programs.length - 1], d = parseProgram(p.raw).days; return [isSingle(p), p.title, d[0].items.filter((x) => x.kind === 'ex').map((x) => x.name)]; })()")
+    c.ok(pg.evaluate("S.programs.length") == n + 1 and got == [True, "Chest & Triceps Volume", want], "muscles: Save keeps the workout as shown (%s)" % got)
+
+    # in place of a program day
+    pg.evaluate("S.tab = 'train'; S.dayIdx = 1; S.sheet = null; render(); S.sheet = { type: 'dayswap', di: currentDayIndex(), dayId: currentDay().id, orig: 'Back day' }; render()")
+    pg.click("[data-act=muscles-swap]"); pg.click("[data-act=mk-m][data-m=quads]"); pg.click("[data-act=mk-build]")
+    want = pg.locator(".mkl b").all_text_contents()
+    pg.click("[data-act=mk-go]"); pg.wait_for_timeout(150)
+    c.ok(pg.evaluate("[S.sheet, daySwap(currentDay()).t, dayExtras(currentDayIndex()).map((x) => x.name)]") == [None, "Quads Volume", want], "muscles: it can stand in for a program day")
+
+    # on its own
+    pg.evaluate("S.tab = 'library'; render()")
+    pg.click("[data-act=muscles-open]"); pg.click("[data-act=mk-m][data-m=biceps]"); pg.click("[data-act=mk-build]"); pg.click("[data-act=mk-go]"); pg.wait_for_timeout(150)
+    if pg.evaluate("!!S.sheet && S.sheet.type === 'ggask'"):
+        pg.evaluate("startProgram(S.sheet.gid, true); render()")
+    c.ok(pg.evaluate("[S.tab, activeIsSingle(), activeProgram().title, !!S.log.wo.resume]") == ["train", True, "Biceps Volume", True], "muscles: Start opens it on Train, the program waits")
+    c.ok(errs == [], "no page errors building from muscles (%s)" % errs[:2])
+    ctx.close()
+
+
 def form_checks(browser, url, c):
     """The form library: files whole, names matched, a wrong match corrected."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "form")
@@ -2046,7 +2132,7 @@ def run(url, engine="chromium"):
     c = Checks(engine)
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
-        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks, target_checks, form_checks):
+        for fn in (train_checks, swipe_checks, pb_moment_checks, remove_and_grab_checks, data_safety_checks, rest_day_checks, parser_checks, library_and_theme_checks, sw_checks, feature_checks, design_checks, storage_checks, undo_checks, link_and_rescue_checks, cache_checks, scale_checks, xp_checks, layout_checks, medal_checks, pb_measures_checks, paste_and_day_checks, swap_notes_checks, swap_paste_checks, focus_checks, reach_checks, target_checks, muscle_checks, form_checks):
             try:
                 fn(browser, url, c)
             except Exception as e:  # a crashed check is a failed check
